@@ -82,4 +82,28 @@ describe('Backup Validation', () => {
     expect(payload.settings.remindersEnabled).toBe(true);
     expect((payload.settings as any).maliciousKey).toBeUndefined();
   });
+
+  test('validates language setting, normalizes invalid priorities, and rejects invalid history', () => {
+    const payload = {
+      version: 1,
+      lists: [{ id: 'list-1', name: 'Work' }],
+      tasks: [{ id: 'task-1', title: 'Valid', priority: 'invalid-level' }],
+      settings: { language: 'bn' },
+      history: [{ id: 'h1', taskId: 'task-1', seriesId: 'task-1', completedAt: '2026-10-15T10:00:00Z', dueDate: '2026-10-15' }],
+    };
+
+    const res = validateBackupPayload(payload);
+    expect(res.isValid).toBe(true);
+    expect(payload.tasks[0].priority).toBe('none');
+    expect(payload.settings.language).toBe('bn');
+
+    const badHistory = validateBackupPayload({
+      version: 1,
+      lists: [],
+      tasks: [],
+      history: 'corrupted-not-array',
+    });
+    expect(badHistory.isValid).toBe(false);
+    expect(badHistory.error).toContain('history');
+  });
 });

@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { Task, AppSettings } from '../types';
 import { formatDisplayTime } from '../utils/date';
-import { NOTIFICATION_CATEGORY_TASK } from './notifications';
+import { NOTIFICATION_CATEGORY_TASK, getNotificationSoundSpec } from './notifications';
 
 export const STICKY_NOTIFICATION_ID = 'naggy-sticky-lockscreen-top';
 export const STICKY_CHANNEL_ID = 'naggy-sticky-lockscreen';
@@ -10,8 +10,10 @@ export const STICKY_CHANNEL_ID = 'naggy-sticky-lockscreen';
 /**
  * Configure the Android channel for sticky ongoing notifications
  */
-export const setupStickyNotificationChannel = async (): Promise<void> => {
+export const setupStickyNotificationChannel = async (settings?: AppSettings): Promise<void> => {
   if (Platform.OS !== 'android') return;
+
+  const soundFile = settings ? getNotificationSoundSpec(settings).sound : 'radar.wav';
 
   try {
     await Notifications.setNotificationChannelAsync(STICKY_CHANNEL_ID, {
@@ -22,7 +24,7 @@ export const setupStickyNotificationChannel = async (): Promise<void> => {
       lightColor: '#FF5A45',
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       bypassDnd: true,
-      sound: 'default',
+      sound: soundFile || null,
       enableLights: true,
       enableVibrate: true,
     });
@@ -64,8 +66,9 @@ export const syncStickyNotification = async (
   }
 
   try {
-    await setupStickyNotificationChannel();
+    await setupStickyNotificationChannel(settings);
 
+    const { sound } = getNotificationSoundSpec(settings);
     const timeStr = topTask.dueTime ? formatDisplayTime(topTask.dueTime) : 'earlier today';
     const otherCount = overdueTasks.length - 1;
     const extraInfo = otherCount > 0 ? ` (+${otherCount} more overdue)` : '';
@@ -80,13 +83,13 @@ export const syncStickyNotification = async (
           isStickyLockScreen: true,
         },
         categoryIdentifier: NOTIFICATION_CATEGORY_TASK,
-        sound: settings.soundEnabled ? 'default' : undefined,
+        sound,
         vibrate: settings.vibrationEnabled ? [0, 250, 250, 250] : undefined,
         priority: Notifications.AndroidNotificationPriority.MAX,
         sticky: true,
         autoDismiss: false,
       },
-      trigger: null, // deliver immediately
+      trigger: Platform.OS === 'android' ? { channelId: STICKY_CHANNEL_ID } : null,
     });
   } catch (err) {
     console.warn('Failed to update sticky lock screen notification:', err);

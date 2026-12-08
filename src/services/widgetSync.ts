@@ -1,20 +1,33 @@
 import { Paths, File } from 'expo-file-system';
 import { Task } from '../types';
 
+export interface WidgetTaskSummary {
+  id: string;
+  title: string;
+  dueTime: string | null;
+  priority: string;
+}
+
 export interface WidgetTaskPayload {
   overdueCount: number;
   todayCount: number;
   completedTodayCount: number;
-  topOverdueTask: {
-    id: string;
-    title: string;
-    dueTime: string | null;
-    priority: string;
-  } | null;
+  topOverdueTask: WidgetTaskSummary | null;
+  topTodayTask: WidgetTaskSummary | null;
   lastUpdated: string;
 }
 
 const WIDGET_DATA_FILENAME = 'naggy_widget_data.json';
+
+const toWidgetSummary = (task?: Task | null): WidgetTaskSummary | null =>
+  task
+    ? {
+        id: task.id,
+        title: task.title,
+        dueTime: task.dueTime || null,
+        priority: task.priority,
+      }
+    : null;
 
 /**
  * Computes the widget payload and writes it to disk so the native Android widget
@@ -29,20 +42,12 @@ export const syncWidgetData = async ({
   todayTasks: Task[];
   completedTodayTasks: Task[];
 }): Promise<WidgetTaskPayload> => {
-  const topTask = overdueTasks[0] || null;
-
   const payload: WidgetTaskPayload = {
     overdueCount: overdueTasks.length,
     todayCount: todayTasks.length,
     completedTodayCount: completedTodayTasks.length,
-    topOverdueTask: topTask
-      ? {
-          id: topTask.id,
-          title: topTask.title,
-          dueTime: topTask.dueTime || null,
-          priority: topTask.priority,
-        }
-      : null,
+    topOverdueTask: toWidgetSummary(overdueTasks[0]),
+    topTodayTask: toWidgetSummary(todayTasks[0]),
     lastUpdated: new Date().toISOString(),
   };
 

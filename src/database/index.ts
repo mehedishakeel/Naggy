@@ -7,11 +7,34 @@ import {
   ScheduledNotificationRecord,
   AppSettings,
   Priority,
+  FocusSession,
 } from '../types';
 
 const DB_NAME = 'naggy.db';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
+type DbChangeListener = () => void;
+const dbListeners = new Set<DbChangeListener>();
+
+/**
+ * Subscribe to database mutations triggered outside React context (e.g. notification actions)
+ */
+export const subscribeDatabaseChanges = (listener: DbChangeListener): (() => void) => {
+  dbListeners.add(listener);
+  return () => {
+    dbListeners.delete(listener);
+  };
+};
+
+export const notifyDatabaseChanged = (): void => {
+  for (const listener of dbListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore individual subscriber errors
+    }
+  }
+};
 
 export const getDatabase = (): SQLite.SQLiteDatabase => {
   if (!dbInstance) {
@@ -71,6 +94,8 @@ export const initDatabase = (): void => {
           reminder_interval_minutes INTEGER NOT NULL DEFAULT 10,
           escalate_reminders INTEGER NOT NULL DEFAULT 0,
           snooze_until TEXT,
+          snooze_count INTEGER NOT NULL DEFAULT 0,
+          last_snoozed_at TEXT,
           is_completed INTEGER NOT NULL DEFAULT 0,
           completed_at TEXT,
           is_archived INTEGER NOT NULL DEFAULT 0,
@@ -155,36 +180,52 @@ export const initDatabase = (): void => {
       );
     });
   }
+
+  if (currentVersion < 2) {
+    db.withTransactionSync(() => {
+      const now = new Date().toISOString();
+      const existingCols = new Set(
+        db.getAllSync<{ name: string }>('PRAGMA table_info(tasks)').map((c) => c.name)
+      );
+
+      if (!existingCols.has('snooze_count')) {
+        try {
+          db.execSync('ALTER TABLE tasks ADD COLUMN snooze_count INTEGER NOT NULL DEFAULT 0;');
+        } catch {
+          // Column already exists
+        }
+      }
+
+      if (!existingCols.has('last_snoozed_at')) {
+        try {
+          db.execSync('ALTER TABLE tasks ADD COLUMN last_snoozed_at TEXT;');
+        } catch {
+          // Column already exists
+        }
+      }
+
+      db.execSync(`
+        CREATE TABLE IF NOT EXISTS focus_sessions (
+          id TEXT PRIMARY KEY,
+          task_id TEXT,
+          task_title TEXT,
+          mode TEXT NOT NULL,
+          duration_minutes INTEGER NOT NULL,
+          completed_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_focus_completed ON focus_sessions(completed_at);
+      `);
+
+      db.runSync(
+        'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (2, ?)',
+        [now]
+      );
+    });
+  }
 };
 
-// ===================== TASK REPOSITORY =====================
-
-export const getAllTasks = (): Task[] => {
-  const db = getDatabase();
-  const rows = db.getAllSync<any>(`
-    SELECT * FROM tasks WHERE is_archived = 0 ORDER BY 
-      CASE WHEN due_date IS NULL THEN 1 ELSE 0 END,
-      due_date ASC,
-      CASE WHEN due_time IS NULL THEN 1 ELSE 0 END,
-      due_time ASC,
-      created_at DESC
-  `);
-
-  const subtaskRows = db.getAllSync<any>('SELECT * FROM subtasks ORDER BY position ASC');
-  const subtasksByTask = new Map<string, Subtask[]>();
-
-  for (const s of subtaskRows) {
-    const list = subtasksByTask.get(s.task_id) || [];
-    list.push({
-      id: s.id,
-      taskId: s.task_id,
-      title: s.title,
-      isCompleted: s.is_completed === 1,
-      position: s.position,
-    });
-    subtasksByTask.set(s.task_id, list);
-  }
-
+const mapTaskRows = (rows: any[], subtasksByTask: Map<string, Subtask[]>): Task[] => {
   return rows.map((r) => ({
     id: r.id,
     seriesId: r.series_id,
@@ -201,6 +242,8 @@ export const getAllTasks = (): Task[] => {
     reminderIntervalMinutes: r.reminder_interval_minutes,
     escalateReminders: r.escalate_reminders === 1,
     snoozeUntil: r.snooze_until,
+    snoozeCount: typeof r.snooze_count === 'number' ? r.snooze_count : 0,
+    lastSnoozedAt: r.last_snoozed_at || null,
     isCompleted: r.is_completed === 1,
     completedAt: r.completed_at,
     isArchived: r.is_archived === 1,
@@ -208,6 +251,55 @@ export const getAllTasks = (): Task[] => {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }));
+};
+
+const loadSubtasksMap = (db: SQLite.SQLiteDatabase): Map<string, Subtask[]> => {
+  const subtaskRows = db.getAllSync<any>('SELECT * FROM subtasks ORDER BY position ASC');
+  const subtasksByTask = new Map<string, Subtask[]>();
+
+  for (const s of subtaskRows) {
+    const list = subtasksByTask.get(s.task_id) || [];
+    list.push({
+      id: s.id,
+      taskId: s.task_id,
+      title: s.title,
+      isCompleted: s.is_completed === 1,
+      position: s.position,
+    });
+    subtasksByTask.set(s.task_id, list);
+  }
+
+  return subtasksByTask;
+};
+
+// ===================== TASK REPOSITORY =====================
+
+export const getAllTasks = (): Task[] => {
+  const db = getDatabase();
+  const rows = db.getAllSync<any>(`
+    SELECT * FROM tasks WHERE is_archived = 0 ORDER BY 
+      CASE WHEN due_date IS NULL THEN 1 ELSE 0 END,
+      due_date ASC,
+      CASE WHEN due_time IS NULL THEN 1 ELSE 0 END,
+      due_time ASC,
+      created_at DESC
+  `);
+
+  return mapTaskRows(rows, loadSubtasksMap(db));
+};
+
+export const getAllTasksIncludingArchived = (): Task[] => {
+  const db = getDatabase();
+  const rows = db.getAllSync<any>(`
+    SELECT * FROM tasks ORDER BY 
+      CASE WHEN due_date IS NULL THEN 1 ELSE 0 END,
+      due_date ASC,
+      CASE WHEN due_time IS NULL THEN 1 ELSE 0 END,
+      due_time ASC,
+      created_at DESC
+  `);
+
+  return mapTaskRows(rows, loadSubtasksMap(db));
 };
 
 export const getTaskById = (id: string): Task | null => {
@@ -241,6 +333,8 @@ export const getTaskById = (id: string): Task | null => {
     reminderIntervalMinutes: r.reminder_interval_minutes,
     escalateReminders: r.escalate_reminders === 1,
     snoozeUntil: r.snooze_until,
+    snoozeCount: typeof r.snooze_count === 'number' ? r.snooze_count : 0,
+    lastSnoozedAt: r.last_snoozed_at || null,
     isCompleted: r.is_completed === 1,
     completedAt: r.completed_at,
     isArchived: r.is_archived === 1,
@@ -260,8 +354,9 @@ export const saveTask = (task: Task): void => {
         id, series_id, title, notes, due_date, due_time, is_all_day,
         priority, list_id, is_recurring, recurrence_rule, remind_at_due,
         reminder_interval_minutes, escalate_reminders, snooze_until,
+        snooze_count, last_snoozed_at,
         is_completed, completed_at, is_archived, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         task.id,
         task.seriesId || null,
@@ -278,6 +373,8 @@ export const saveTask = (task: Task): void => {
         task.reminderIntervalMinutes,
         task.escalateReminders ? 1 : 0,
         task.snoozeUntil || null,
+        task.snoozeCount ?? 0,
+        task.lastSnoozedAt || null,
         task.isCompleted ? 1 : 0,
         task.completedAt || null,
         task.isArchived ? 1 : 0,
@@ -323,7 +420,7 @@ export const deleteSeries = (seriesId: string): void => {
 export const addCompletionHistory = (history: TaskOccurrenceHistory): void => {
   const db = getDatabase();
   db.runSync(
-    'INSERT INTO completion_history (id, task_id, series_id, completed_at, due_date) VALUES (?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO completion_history (id, task_id, series_id, completed_at, due_date) VALUES (?, ?, ?, ?, ?)',
     [history.id, history.taskId, history.seriesId || null, history.completedAt, history.dueDate]
   );
 };
@@ -341,6 +438,42 @@ export const getCompletionHistory = (seriesId?: string): TaskOccurrenceHistory[]
     completedAt: r.completed_at,
     dueDate: r.due_date,
   }));
+};
+
+// ===================== FOCUS SESSIONS REPOSITORY =====================
+
+export const addFocusSession = (session: FocusSession): void => {
+  const db = getDatabase();
+  db.runSync(
+    'INSERT OR REPLACE INTO focus_sessions (id, task_id, task_title, mode, duration_minutes, completed_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [
+      session.id,
+      session.taskId || null,
+      session.taskTitle || null,
+      session.mode,
+      session.durationMinutes,
+      session.completedAt,
+    ]
+  );
+  notifyDatabaseChanged();
+};
+
+export const getFocusSessions = (): FocusSession[] => {
+  const db = getDatabase();
+  try {
+    return db
+      .getAllSync<any>('SELECT * FROM focus_sessions ORDER BY completed_at DESC')
+      .map((r) => ({
+        id: r.id,
+        taskId: r.task_id || null,
+        taskTitle: r.task_title || null,
+        mode: (r.mode as FocusSession['mode']) || 'focus',
+        durationMinutes: r.duration_minutes || 0,
+        completedAt: r.completed_at,
+      }));
+  } catch {
+    return [];
+  }
 };
 
 // ===================== LISTS REPOSITORY =====================
@@ -431,6 +564,7 @@ export const clearAllScheduledNotifications = (): void => {
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
+  language: 'en',
   remindersEnabled: true,
   defaultReminderIntervalMinutes: 10,
   defaultSnoozeMinutes: 15,
@@ -463,6 +597,7 @@ export const getSettings = (): AppSettings => {
 
   return {
     theme: (map.get('theme') as any) || DEFAULT_SETTINGS.theme,
+    language: (map.get('language') as any) === 'bn' ? 'bn' : 'en',
     remindersEnabled: map.has('reminders_enabled') ? map.get('reminders_enabled') === 'true' : DEFAULT_SETTINGS.remindersEnabled,
     defaultReminderIntervalMinutes: map.has('default_reminder_interval_minutes')
       ? parseInt(map.get('default_reminder_interval_minutes')!, 10)
@@ -508,6 +643,7 @@ export const getSettings = (): AppSettings => {
 
 const VALID_SETTINGS_KEYS = new Set([
   'theme',
+  'language',
   'remindersEnabled',
   'defaultReminderIntervalMinutes',
   'defaultSnoozeMinutes',
@@ -562,6 +698,11 @@ export const resetDatabase = (): void => {
     db.runSync('DELETE FROM subtasks');
     db.runSync('DELETE FROM scheduled_notifications');
     db.runSync('DELETE FROM completion_history');
+    try {
+      db.runSync('DELETE FROM focus_sessions');
+    } catch {
+      // Ignore if table not created yet
+    }
     db.runSync('DELETE FROM tasks');
     db.runSync('DELETE FROM lists');
     db.runSync('DELETE FROM settings');

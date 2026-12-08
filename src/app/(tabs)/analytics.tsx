@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useTasks } from '../../context/TaskContext';
 import { computeAccountabilityMetrics } from '../../services/analytics';
+import { getTodayString } from '../../utils/date';
 import { PriorityBadge } from '../../components/PriorityBadge';
 
 export default function AnalyticsScreen() {
@@ -187,15 +188,15 @@ export default function AnalyticsScreen() {
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <Text style={[typography.caption, { color: colors.textSecondary, textTransform: 'uppercase', fontWeight: '700' }]}>
-                Disciplined
+                Deep Focus
               </Text>
-              <Ionicons name="shield-checkmark" size={20} color={colors.success} />
+              <Ionicons name="timer" size={20} color={colors.success} />
             </View>
             <Text style={[typography.titleLarge, { color: colors.text, marginTop: 8, fontWeight: '800' }]}>
-              {metrics.totalCompleted}
+              {metrics.focusStats.totalFocusMinutes}m
             </Text>
             <Text style={[typography.micro, { color: colors.textMuted, marginTop: 4 }]}>
-              Total closed with Naggy
+              {metrics.focusStats.totalSessions} sprint{metrics.focusStats.totalSessions === 1 ? '' : 's'} ({metrics.focusStats.todayFocusMinutes}m today)
             </Text>
           </View>
         </View>
@@ -432,7 +433,7 @@ export default function AnalyticsScreen() {
           <View style={styles.chartRow}>
             {metrics.weeklyTrend.map((day) => {
               const heightPercent = Math.max(12, Math.round((day.completedCount / maxWeeklyCount) * 100));
-              const isToday = day.date === new Date().toISOString().split('T')[0];
+              const isToday = day.date === getTodayString();
 
               return (
                 <View key={day.date} style={styles.barCol}>
@@ -525,7 +526,7 @@ export default function AnalyticsScreen() {
                       {t.title}
                     </Text>
                     <Text style={[typography.micro, { color: colors.textSecondary, marginTop: 2 }]}>
-                      Due {t.dueDate || 'Unscheduled'} • Repeatedly snoozed
+                      Due {t.dueDate || 'Unscheduled'} • {t.snoozeCount > 0 ? `${t.snoozeCount} snooze${t.snoozeCount > 1 ? 's' : ''}` : 'Overdue'}
                     </Text>
                   </View>
                   <PriorityBadge priority={t.priority as any} />

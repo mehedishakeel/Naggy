@@ -10,6 +10,7 @@ import { Task, AppSettings } from '../src/types';
 describe('Sticky Lock Screen & Widget Sync Service', () => {
   const dummySettings: AppSettings = {
     theme: 'system',
+    language: 'en',
     remindersEnabled: true,
     defaultReminderIntervalMinutes: 10,
     defaultSnoozeMinutes: 15,
@@ -93,16 +94,25 @@ describe('Sticky Lock Screen & Widget Sync Service', () => {
     expect(Notifications.dismissNotificationAsync).toHaveBeenCalledWith(STICKY_NOTIFICATION_ID);
   });
 
-  test('syncWidgetData writes computed payload with counts and top task', async () => {
+  test('syncWidgetData writes computed payload with counts and top overdue + today tasks', async () => {
+    const sampleTodayTask: Task = {
+      ...sampleOverdueTask,
+      id: 'today-1',
+      title: 'Evening workout',
+      dueTime: '18:30',
+      priority: 'normal',
+    };
+
     const payload = await syncWidgetData({
       overdueTasks: [sampleOverdueTask],
-      todayTasks: [],
+      todayTasks: [sampleTodayTask],
       completedTodayTasks: [],
     });
 
     expect(payload.overdueCount).toBe(1);
-    expect(payload.todayCount).toBe(0);
+    expect(payload.todayCount).toBe(1);
     expect(payload.topOverdueTask?.title).toBe('Submit tax return');
     expect(payload.topOverdueTask?.priority).toBe('urgent');
+    expect(payload.topTodayTask?.title).toBe('Evening workout');
   });
 });

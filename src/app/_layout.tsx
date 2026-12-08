@@ -8,15 +8,24 @@ import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import { SettingsProvider } from '../context/SettingsContext';
 import { NotificationProvider, useNotifications } from '../context/NotificationContext';
 import { TaskProvider, useTasks } from '../context/TaskContext';
+import { FocusProvider, useFocus } from '../context/FocusContext';
 import { UndoToast } from '../components/UndoToast';
+import { FocusFloatingPill } from '../components/FocusFloatingPill';
+import { FocusTimerModal } from '../components/FocusTimerModal';
 import { FullScreenAlarmModal } from '../components/FullScreenAlarmModal';
 import { initDatabase } from '../database';
 
 function NavigationStack() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
-  const { activeAlarmTask, dismissAlarm } = useNotifications();
-  const { completeTask, snoozeTask } = useTasks();
+  const { activeAlarmTask, triggerAlarm, dismissAlarm } = useNotifications();
+  const { tasks, completeTask, snoozeTask, updateTask } = useTasks();
+  const { isModalOpen, linkedTask, closeFocusModal } = useFocus();
+
+  // Keep modal's task synchronized with latest edits/subtask toggles from TaskContext
+  const liveAlarmTask = activeAlarmTask
+    ? tasks.find((t) => t.id === activeAlarmTask.id) || activeAlarmTask
+    : null;
 
   // Handle widget 1-tap deep link actions (complete / snooze) with strict security validation
   useEffect(() => {
@@ -126,15 +135,33 @@ function NavigationStack() {
           }}
         />
       </Stack>
+      <FocusFloatingPill />
       <UndoToast />
+      <FocusTimerModal
+        visible={isModalOpen}
+        task={linkedTask}
+        onClose={closeFocusModal}
+        onCompleteTask={async (taskId) => {
+          await completeTask(taskId);
+        }}
+      />
       <FullScreenAlarmModal
-        visible={!!activeAlarmTask}
-        task={activeAlarmTask}
+        visible={!!liveAlarmTask}
+        task={liveAlarmTask}
         onComplete={async (taskId) => {
           await completeTask(taskId);
         }}
         onSnooze={async (taskId, mins) => {
           await snoozeTask(taskId, mins);
+        }}
+        onToggleSubtask={async (sub) => {
+          if (!liveAlarmTask) return;
+          const nextSubtasks = (liveAlarmTask.subtasks || []).map((s) =>
+            s.id === sub.id ? { ...s, isCompleted: !s.isCompleted } : s
+          );
+          const updated = { ...liveAlarmTask, subtasks: nextSubtasks };
+          await updateTask(updated);
+          triggerAlarm(updated);
         }}
         onDismiss={dismissAlarm}
         onOpenDetails={(taskId) => {
@@ -170,7 +197,9 @@ export default function RootLayout() {
         <SettingsProvider>
           <NotificationProvider>
             <TaskProvider>
-              <NavigationStack />
+              <FocusProvider>
+                <NavigationStack />
+              </FocusProvider>
             </TaskProvider>
           </NotificationProvider>
         </SettingsProvider>

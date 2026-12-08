@@ -51,12 +51,23 @@ export interface Task {
   reminderIntervalMinutes: number; // 0 = only once, 5, 10, 15, 30, 60
   escalateReminders: boolean; // increases frequency if ignored
   snoozeUntil?: string | null; // ISO timestamp
+  snoozeCount?: number;
+  lastSnoozedAt?: string | null; // ISO timestamp
   isCompleted: boolean;
   completedAt?: string | null; // ISO timestamp
   isArchived: boolean;
   subtasks?: Subtask[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FocusSession {
+  id: string;
+  taskId?: string | null;
+  taskTitle?: string | null;
+  mode: 'focus' | 'shortBreak' | 'longBreak';
+  durationMinutes: number;
+  completedAt: string;
 }
 
 export interface TaskOccurrenceHistory {
@@ -75,8 +86,11 @@ export type NuclearChallengeType = 'math' | 'tap';
 
 export type NaggyPersona = 'coach' | 'mom' | 'sergeant';
 
+export type AppLanguage = 'en' | 'bn';
+
 export interface AppSettings {
   theme: 'system' | 'light' | 'dark';
+  language: AppLanguage;
   remindersEnabled: boolean;
   defaultReminderIntervalMinutes: number;
   defaultSnoozeMinutes: number;

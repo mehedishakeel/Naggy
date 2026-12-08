@@ -15,12 +15,13 @@ import { useTheme } from '../../context/ThemeContext';
 import { useTasks } from '../../context/TaskContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useNotifications } from '../../context/NotificationContext';
+import { useFocus } from '../../context/FocusContext';
+import { useTranslation } from '../../hooks/useTranslation';
 import { TaskItem } from '../../components/TaskItem';
 import { QuickAddBar } from '../../components/QuickAddBar';
 import { ProgressBar } from '../../components/ProgressBar';
 import { EmptyState } from '../../components/EmptyState';
 import { TagFilterBar, filterTasksByTag } from '../../components/TagFilterBar';
-import { FocusTimerModal } from '../../components/FocusTimerModal';
 import { Task } from '../../types';
 import { ParsedTaskInput } from '../../utils/nlp';
 import { getTodayString } from '../../utils/date';
@@ -31,6 +32,8 @@ export default function TodayScreen() {
   const { colors, typography, spacing, radii, cardStyle } = useTheme();
   const { settings } = useSettings();
   const { triggerAlarm } = useNotifications();
+  const { openFocusModal } = useFocus();
+  const { t } = useTranslation();
   const {
     lists,
     overdueTasks,
@@ -44,11 +47,10 @@ export default function TodayScreen() {
     createTask,
   } = useTasks();
 
-  const [showCompleted, setShowCompleted] = useState(false);
+  const [showCompletedOverride, setShowCompletedOverride] = useState<boolean | null>(null);
+  const showCompleted = showCompletedOverride ?? settings.showCompletedTasks;
   const [snoozeModalTask, setSnoozeModalTask] = useState<Task | null>(null);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [focusModalTask, setFocusModalTask] = useState<Task | null>(null);
-  const [isFocusModalOpen, setIsFocusModalOpen] = useState(false);
 
   // Check onboarding on first launch
   useEffect(() => {
@@ -57,11 +59,11 @@ export default function TodayScreen() {
     }
   }, [settings.hasCompletedOnboarding, router]);
 
-  // Dynamic greeting based on hour
+  // Dynamic greeting based on hour (localized)
   const currentHour = new Date().getHours();
-  let greeting = 'Good morning';
-  if (currentHour >= 12 && currentHour < 17) greeting = 'Good afternoon';
-  if (currentHour >= 17) greeting = 'Good evening';
+  let greeting = t('greetingMorning');
+  if (currentHour >= 12 && currentHour < 17) greeting = t('greetingAfternoon');
+  if (currentHour >= 17) greeting = t('greetingEvening');
 
   const todayDateFormatted = format(new Date(), 'EEEE, MMMM d');
 
@@ -106,10 +108,9 @@ export default function TodayScreen() {
 
         <View style={styles.headerActions}>
           <TouchableOpacity
-            onPress={() => {
-              setFocusModalTask(null);
-              setIsFocusModalOpen(true);
-            }}
+            onPress={() => openFocusModal(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Pomodoro Focus timer"
             activeOpacity={0.8}
             style={[
               styles.headerBtn,
@@ -122,6 +123,8 @@ export default function TodayScreen() {
 
           <TouchableOpacity
             onPress={() => router.push('/search')}
+            accessibilityRole="button"
+            accessibilityLabel="Search tasks"
             activeOpacity={0.8}
             style={[
               styles.headerBtn,
@@ -134,6 +137,8 @@ export default function TodayScreen() {
 
           <TouchableOpacity
             onPress={() => router.push('/task/new')}
+            accessibilityRole="button"
+            accessibilityLabel="Create new task"
             activeOpacity={0.8}
             style={[
               styles.headerBtn,
@@ -212,10 +217,7 @@ export default function TodayScreen() {
                 onToggleComplete={() => completeTask(task.id)}
                 onLongPress={() => setSnoozeModalTask(task)}
                 onSnoozeQuick={() => setSnoozeModalTask(task)}
-                onStartFocus={() => {
-                  setFocusModalTask(task);
-                  setIsFocusModalOpen(true);
-                }}
+                onStartFocus={() => openFocusModal(task)}
                 onDelete={() => deleteTask(task.id)}
               />
             ))}
@@ -227,7 +229,7 @@ export default function TodayScreen() {
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <Text style={[typography.titleSmall, { color: colors.text }]}>
-                Today
+                {t('today')}
               </Text>
               <View style={[styles.badgeCount, { backgroundColor: colors.surfaceSecondary, borderRadius: radii.pill }]}>
                 <Text style={[typography.micro, { color: colors.textSecondary }]}>
@@ -244,10 +246,7 @@ export default function TodayScreen() {
                 onToggleComplete={() => completeTask(task.id)}
                 onLongPress={() => setSnoozeModalTask(task)}
                 onSnoozeQuick={() => setSnoozeModalTask(task)}
-                onStartFocus={() => {
-                  setFocusModalTask(task);
-                  setIsFocusModalOpen(true);
-                }}
+                onStartFocus={() => openFocusModal(task)}
                 onDelete={() => deleteTask(task.id)}
               />
             ))}
@@ -279,7 +278,7 @@ export default function TodayScreen() {
         {completedTodayTasks.length > 0 && (
           <View style={[styles.section, { marginTop: spacing.lg }]}>
             <TouchableOpacity
-              onPress={() => setShowCompleted(!showCompleted)}
+              onPress={() => setShowCompletedOverride(!showCompleted)}
               style={styles.completedToggle}
             >
               <Ionicons
@@ -383,19 +382,6 @@ export default function TodayScreen() {
           </View>
         </TouchableOpacity>
       </Modal>
-
-      {/* Pomodoro Focus Mode Modal */}
-      <FocusTimerModal
-        visible={isFocusModalOpen}
-        task={focusModalTask}
-        onClose={() => {
-          setIsFocusModalOpen(false);
-          setFocusModalTask(null);
-        }}
-        onCompleteTask={(taskId) => {
-          completeTask(taskId);
-        }}
-      />
     </SafeAreaView>
   );
 }

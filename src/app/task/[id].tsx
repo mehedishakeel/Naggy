@@ -12,15 +12,18 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useTasks } from '../../context/TaskContext';
+import { useSettings } from '../../context/SettingsContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { Priority, Subtask } from '../../types';
 import {
   getDueStatusText,
+  formatDisplayDate,
   formatDisplayTime,
   getTimeAfterMinutes,
   getRelativeDueDescription,
 } from '../../utils/date';
 import { formatRecurrenceRule } from '../../utils/recurrence';
+import { CalendarDateModal } from '../../components/CalendarDateModal';
 
 let subtaskIdSeq = 0;
 const createSubtaskId = (prefix: string) => `${prefix}-${Date.now()}-${++subtaskIdSeq}`;
@@ -29,6 +32,7 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { colors, typography, spacing, radii, cardStyle } = useTheme();
+  const { settings } = useSettings();
   const { tasks, updateTask, completeTask, reopenTask, deleteTask, snoozeTask, createTask } = useTasks();
   const { triggerAlarm } = useNotifications();
 
@@ -43,6 +47,7 @@ export default function TaskDetailScreen() {
   const [reminderInterval, setReminderInterval] = useState(task?.reminderIntervalMinutes || 10);
   const [subtasks, setSubtasks] = useState<Subtask[]>(task?.subtasks || []);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
 
   // Quick offset handler
   const handleQuickOffset = (minutes: number) => {
@@ -276,14 +281,30 @@ export default function TaskDetailScreen() {
 
           <View style={styles.infoRow}>
             <Text style={[typography.bodyMedium, { color: colors.textSecondary }]}>Due:</Text>
-            <Text
-              style={[
-                typography.bodyMedium,
-                { color: dueStatus.isOverdue ? colors.urgent : colors.text, fontWeight: '600' },
-              ]}
+            <TouchableOpacity
+              onPress={() => setIsCalendarOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Change task due date"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: colors.surfaceSecondary,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: radii.pill,
+              }}
             >
-              {dueStatus.text}
-            </Text>
+              <Ionicons name="calendar-outline" size={14} color={colors.primary} />
+              <Text
+                style={[
+                  typography.bodySmall,
+                  { color: dueStatus.isOverdue ? colors.urgent : colors.primary, fontWeight: '700' },
+                ]}
+              >
+                {dueDate ? formatDisplayDate(dueDate) : 'Pick Date'} • Edit
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {/* Quick Reschedule relative to now */}
@@ -655,6 +676,14 @@ export default function TaskDetailScreen() {
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      <CalendarDateModal
+        visible={isCalendarOpen}
+        selectedDate={dueDate}
+        startOfWeek={settings.startOfWeek}
+        onSelectDate={(dateStr) => setDueDate(dateStr)}
+        onClose={() => setIsCalendarOpen(false)}
+      />
     </View>
   );
 }

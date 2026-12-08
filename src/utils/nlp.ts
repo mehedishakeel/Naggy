@@ -38,6 +38,11 @@ export const parseNaturalLanguageTask = (input: string): ParsedTaskInput => {
     };
   }
 
+  // 0. Strip natural voice capture prefixes ("Nag me to...", "Remind me to...", etc.)
+  title = title
+    .replace(/^(?:please\s+)?(?:nag\s+me\s+to|remind\s+me\s+to|remember\s+to|i\s+need\s+to|i\s+have\s+to)\s+/i, '')
+    .trim();
+
   let dueDate: string | null = null;
   let dueTime: string | null = null;
   let isRecurring = false;
@@ -126,10 +131,12 @@ export const parseNaturalLanguageTask = (input: string): ParsedTaskInput => {
   }
 
   // 3. Detect Due Dates (if not set by recurrence or overridden)
-  // "today", "tomorrow", "day after tomorrow", "next monday", etc.
+  // "today", "tomorrow", "day after tomorrow", "next Monday", "on Friday", "tonight", etc.
   const todayRegex = /\b(today)\b/i;
   const tomorrowRegex = /\b(tomorrow)\b/i;
   const dayAfterTomorrowRegex = /\b(day after tomorrow)\b/i;
+  const nextWeekdayRegex = /\b(?:next|this|on)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+  const partOfDayDateRegex = /\b(tonight|this evening|this afternoon|this morning)\b/i;
 
   if (dayAfterTomorrowRegex.test(title)) {
     dueDate = formatISODate(addDays(new Date(), 2));
@@ -143,14 +150,68 @@ export const parseNaturalLanguageTask = (input: string): ParsedTaskInput => {
     dueDate = getTodayString();
     title = title.replace(todayRegex, '').trim();
     explanations.push('Due: Today');
+  } else if (nextWeekdayRegex.test(title)) {
+    const match = title.match(nextWeekdayRegex);
+    if (match) {
+      const isExplicitNext = /\bnext\b/i.test(match[0]);
+      const dayName = match[1].toLowerCase();
+      const dayMap: Record<string, number> = {
+        sunday: 0,
+        monday: 1,
+        tuesday: 2,
+        wednesday: 3,
+        thursday: 4,
+        friday: 5,
+        saturday: 6,
+      };
+      const targetDay = dayMap[dayName];
+      const today = new Date();
+      const currentDay = getDay(today);
+      let daysToAdd = (targetDay - currentDay + 7) % 7;
+      if (daysToAdd === 0 && isExplicitNext) {
+        daysToAdd = 7;
+      }
+      dueDate = formatISODate(addDays(today, daysToAdd));
+      title = title.replace(nextWeekdayRegex, '').trim();
+      explanations.push(`Due: ${match[1]}`);
+    }
+  }
+
+  // Detect part-of-day hints like "tonight", "this evening"
+  const partMatch = title.match(partOfDayDateRegex);
+  let implicitPartTime: string | null = null;
+  if (partMatch) {
+    const phrase = partMatch[1].toLowerCase();
+    if (!dueDate) {
+      dueDate = getTodayString();
+    }
+    if (phrase === 'tonight') implicitPartTime = '20:00';
+    else if (phrase === 'this evening') implicitPartTime = '18:00';
+    else if (phrase === 'this afternoon') implicitPartTime = '14:00';
+    else if (phrase === 'this morning') implicitPartTime = '09:00';
+    title = title.replace(partOfDayDateRegex, '').trim();
   }
 
   // 4. Detect Times:
-  // Relative offset: "in 5 minutes", "in 10 mins", "in 1 hour", "in 30 min"
+  // Relative offset: "in 5 minutes", "in 10 mins", "in 1 hour", "in 30 min", "in half an hour", "in an hour"
+  const relativeHalfHourRegex = /\bin\s+half\s+an\s+hour\b/i;
+  const relativeAnHourRegex = /\bin\s+(?:an|a)\s+hour\b/i;
   const relativeTimeRegex = /\bin\s+(\d+)\s*(mins?|minutes?|hours?|hrs?)\b/i;
   const relMatch = title.match(relativeTimeRegex);
 
-  if (relMatch) {
+  if (relativeHalfHourRegex.test(title)) {
+    const { date, time } = getTimeAfterMinutes(30);
+    dueDate = date;
+    dueTime = time;
+    title = title.replace(relativeHalfHourRegex, '').trim();
+    explanations.push(`Due in 30m (${time})`);
+  } else if (relativeAnHourRegex.test(title)) {
+    const { date, time } = getTimeAfterMinutes(60);
+    dueDate = date;
+    dueTime = time;
+    title = title.replace(relativeAnHourRegex, '').trim();
+    explanations.push(`Due in 1h (${time})`);
+  } else if (relMatch) {
     const amount = parseInt(relMatch[1], 10);
     const unit = relMatch[2].toLowerCase();
     const minutes = unit.startsWith('h') ? amount * 60 : amount;
@@ -199,8 +260,14 @@ export const parseNaturalLanguageTask = (input: string): ParsedTaskInput => {
     }
   }
 
-  // Clean extra spaces, leading/trailing punctuation like commas or "at"
+  if (!dueTime && implicitPartTime) {
+    dueTime = implicitPartTime;
+    explanations.push(`Time: ${implicitPartTime}`);
+  }
+
+  // Clean extra spaces, leading/trailing punctuation like commas or trailing "at"
   title = title
+    .replace(/\s+\bat\s*$/i, '')
     .replace(/\s+/g, ' ')
     .replace(/^[,.\s-]+|[,.\s-]+$/g, '')
     .trim();

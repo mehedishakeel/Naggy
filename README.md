@@ -14,7 +14,7 @@
   [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS-brightgreen.svg)](#)
   [![Expo](https://img.shields.io/badge/Expo-SDK%2057-000.svg?logo=expo)](https://expo.dev)
   [![React Native](https://img.shields.io/badge/React%20Native-0.86-61DAFB.svg?logo=react)](https://reactnative.dev)
-  [![Tests](https://img.shields.io/badge/Tests-49%20Passed-success.svg)](__tests__/)
+  [![Tests](https://img.shields.io/badge/Tests-65%20Passed-success.svg)](__tests__/)
   [![GitHub Pages](https://img.shields.io/badge/Website-Live-FF5A43.svg)](https://mehedishakeel.github.io/Naggy/)
 
   <br />
@@ -63,15 +63,16 @@ When a task reaches its scheduled time, Naggy continues nudging you according to
 
 | Feature | Description |
 | :--- | :--- |
-| 🚨 **Full-Screen Alarm Nagging** | Wakes your screen like an alarm clock with pulsating halos, tactile haptics, and instant action buttons (`✓ Mark as Done`, `Snooze`, `Dismiss`). |
-| 🔁 **Custom Nag Intervals** | Set persistence from rapid testing (`1m`, `2m`) to standard schedules (`5m`, `15m`, `30m`, `1h`). |
-| ⏰ **Exact Time Assignment** | Pick exact due times with interactive steppers (`-` / `+`), quick presets (09:00, 12:00, 18:00, 21:00), or offset chips (`+1m`, `+5m`, `+1h`). |
-| 💬 **Natural Language Fast-Add** | Type *"Take vitamins in 5 minutes"* or *"Pay electricity bill tomorrow at 10 AM"* to auto-populate dates, times, and recurrences. |
-| 🔄 **Intelligent Recurrence** | Daily, Weekdays, Weekends, Weekly, Monthly, and Yearly schedules that **only advance** after verified completion. |
-| 🚀 **In-App GitHub Updates** | Check for updates directly inside **Settings > About & Updates** and download new APKs with one tap. |
-| 🔒 **100% Local-First SQLite** | Zero accounts, zero analytics, zero cloud lock-in. Complete offline privacy. |
-| 📦 **Data Portability** | One-tap JSON backup/restore and human-readable CSV spreadsheet export. |
-| 🎨 **Refined Minimalist Design** | Things- & Linear-inspired calm palette, dark mode support, and fluid animations. |
+| 🚨 **Full-Screen Alarm & Nuclear Mode** | Wakes your screen with custom WAV tones, interactive subtask checklists, haptics, and optional math / rapid-tap wake-up challenges. |
+| 🔔 **Actionable Lock-Screen Nags** | Complete (`✓ Complete`), quick-snooze (`+15m`), or enter custom snooze minutes (`⏰ Snooze Mins...`) straight from notifications, with Sticky Ongoing Priority. |
+| 🎙️ **1-Tap Voice Capture & NLP** | Capture *"Nag me to submit taxes tomorrow at 2pm"* or *"Call mom tonight"* — dates, times, priorities, and recurrences parse automatically. |
+| 🧠 **Spoken Naggy Persona Presets** | Choose **Friendly Coach**, **Sarcastic Mom**, or **Drill Sergeant** TTS speech styles with live in-app previewing. |
+| ⏱️ **Pomodoro Focus Mode** | Background-resilient 25m Focus / Break sprints linked to tasks with floating timer pill, OS completion alerts, and analytics tracking. |
+| 📊 **Procrastination Index Analytics** | Habit scorecard (`A+`–`F`), 0–100 Delay Index, real snooze habit breakdown, Deep Focus minutes, and 7-day completion velocity. |
+| 📱 **Android Home Screen Widget** | Light & Dark mode glanceable widget with Overdue/Today actions, instant refresh sync, and Quick Add deep linking. |
+| 🔄 **Intelligent Recurrence & Policies** | Daily, Weekdays, Weekends, Weekly, Monthly, and Yearly schedules with configurable missed-occurrence policies (`Keep`, `Skip`, `Reschedule Today`). |
+| 🔒 **100% Local-First SQLite** | Zero accounts, zero analytics SDKs, complete offline privacy, plus JSON backup/import & CSV spreadsheet export. |
+| 🚀 **In-App GitHub Updates** | Check for new releases directly inside **Settings > About & Updates** and download updated APKs in one tap. |
 
 ---
 
@@ -118,42 +119,42 @@ Naggy/
 ├── src/
 │   ├── app/                      # Expo Router screens & layouts
 │   │   ├── (tabs)/
-│   │   │   ├── index.tsx         # Today / Home view with overdue & nag triggers
-│   │   │   ├── agenda.tsx        # 14-day Agenda timeline
-│   │   │   ├── inbox.tsx         # Lists, tags, and category manager
-│   │   │   └── settings.tsx      # Preferences, backup, & update checker
+│   │   │   ├── index.tsx         # Today / Home view with overdue, focus & voice capture
+│   │   │   ├── agenda.tsx        # 14-day Agenda timeline aligned to week start
+│   │   │   ├── inbox.tsx         # Custom lists, Inbox & Archive manager
+│   │   │   ├── analytics.tsx     # Procrastination Index, streaks & Deep Focus charts
+│   │   │   └── settings.tsx      # Personas, sounds, Nuclear Mode, backup/import & updates
 │   │   ├── task/
-│   │   │   ├── new.tsx           # Quick-add & full task creation with steppers
-│   │   │   └── [id].tsx          # Task details, checklist, & alarm preview
+│   │   │   ├── new.tsx           # Quick-add, calendar picker & full task creation
+│   │   │   └── [id].tsx          # Task details, checklist, calendar & alarm preview
 │   │   ├── alarm.tsx             # Standalone Full-Screen Alarm route
-│   │   └── _layout.tsx           # Global providers & FullScreenAlarmModal mount
-│   ├── components/               # Reusable UI components
-│   │   ├── FullScreenAlarmModal.tsx # Full-screen pulsating alarm screen
-│   │   ├── TaskItem.tsx          # Interactive task row with checkboxes
-│   │   ├── QuickAddBar.tsx       # Natural-language quick input bar
+│   │   ├── search.tsx            # Instant search & status filtering
+│   │   └── _layout.tsx           # Global providers, deep links & alarm/focus modals
+│   ├── components/               # Reusable Claymorphic UI components
+│   │   ├── FullScreenAlarmModal.tsx # Full-screen alarm with interactive subtasks
+│   │   ├── NuclearChallengeModal.tsx # Math / fast-tap wake-up proof challenge
+│   │   ├── FocusTimerModal.tsx   # Pomodoro Focus / Break timer modal
+│   │   ├── FocusFloatingPill.tsx # Active sprint banner when minimized
+│   │   ├── VoiceDictationModal.tsx # Voice capture & live NLP preview modal
+│   │   ├── CalendarDateModal.tsx # Monthly calendar picker modal
+│   │   ├── TaskItem.tsx          # Memoized task row with swipe & focus actions
+│   │   ├── QuickAddBar.tsx       # Natural-language & voice quick input bar
 │   │   └── ProgressBar.tsx       # Daily completion progress indicator
-│   ├── context/                  # Application state
-│   │   ├── TaskContext.tsx       # Task actions, undo stack, & SQLite bridge
-│   │   ├── NotificationContext.tsx # Foreground alarms & notification listeners
-│   │   ├── ThemeContext.tsx      # Dynamic light/dark styling
-│   │   └── SettingsContext.tsx   # User configuration persistence
-│   ├── database/                 # SQLite persistence layer
-│   │   └── index.ts              # SQLite queries, indexes, and migrations
-│   ├── services/                 # Native service integrations
-│   │   ├── notifications.ts      # Bounded notification scheduler & channels
-│   │   └── updates.ts            # GitHub Releases API semver checker
-│   └── utils/                    # Pure domain logic
-│       ├── date.ts               # Date math, relative descriptions, steppers
-│       ├── nlp.ts                # Natural language parser (+1h, in 5m, etc.)
-│       ├── recurrence.ts         # Recurrence calculation engine
-│       └── backup.ts             # JSON and CSV export/import validators
-├── docs/                         # GitHub Pages static landing website
-│   ├── index.html                # Single-page website
-│   ├── styles.css                # Responsive stylesheet
-│   └── app.js                    # Interactive live phone simulator
-├── __tests__/                    # Automated Jest Unit Test Suite (33 tests)
+│   ├── context/                  # Application state providers
+│   │   ├── TaskContext.tsx       # Task actions, undo stack & SQLite sync
+│   │   ├── NotificationContext.tsx # Foreground alarms & notification banner handlers
+│   │   ├── FocusContext.tsx      # Background-resilient Pomodoro timer state
+│   │   ├── ThemeContext.tsx      # Soft Neumorphic light/dark styling
+│   │   └── SettingsContext.tsx   # User configuration & i18n persistence
+│   ├── database/                 # SQLite persistence & schema migrations (v1-v2)
+│   ├── services/                 # Native service integrations (alarms, sticky nags, analytics, widgetSync, updates)
+│   └── utils/                    # Domain logic (date, nlp, recurrence, backup, i18n)
+├── plugins/
+│   └── withAndroidWidget.js      # Android AppWidget config plugin (Light & Dark mode)
+├── docs/                         # GitHub Pages landing website
+├── __tests__/                    # Automated Jest Unit Test Suite (65 tests)
 ├── .github/workflows/
-│   └── release-apk.yml           # Automated Android APK build & GitHub Release CI
+│   └── release-apk.yml           # Automated Lint/TS/Test + Android APK Release CI
 └── app.json                      # Expo configuration & native permissions
 ```
 

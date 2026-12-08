@@ -4,6 +4,8 @@ import {
   adjustForQuietHours,
   setupNotificationChannelsAndCategories,
   scheduleRemindersForTask,
+  prioritizeTasksForNotifications,
+  getNotificationSoundSpec,
   NOTIFICATION_CATEGORY_TASK,
   ACTION_DONE,
   ACTION_SNOOZE_15,
@@ -15,6 +17,7 @@ import { Task, AppSettings } from '../src/types';
 describe('Persistent Reminder Calculations', () => {
   const dummySettings: AppSettings = {
     theme: 'system',
+    language: 'en',
     remindersEnabled: true,
     defaultReminderIntervalMinutes: 10,
     defaultSnoozeMinutes: 15,
@@ -241,10 +244,65 @@ describe('Persistent Reminder Calculations', () => {
           categoryIdentifier: NOTIFICATION_CATEGORY_TASK,
           sticky: true,
           autoDismiss: false,
+          sound: 'radar.wav',
           priority: Notifications.AndroidNotificationPriority.MAX,
         }),
       })
     );
+  });
+
+  test('prioritizeTasksForNotifications places overdue and urgent tasks ahead of low priority tasks', () => {
+    const now = new Date('2026-10-18T12:00:00');
+    const base = {
+      isAllDay: false,
+      isRecurring: false,
+      remindAtDue: true,
+      reminderIntervalMinutes: 10,
+      escalateReminders: false,
+      isCompleted: false,
+      isArchived: false,
+      createdAt: '2026-10-18T00:00:00Z',
+      updatedAt: '2026-10-18T00:00:00Z',
+    };
+
+    const lowUpcoming: Task = {
+      ...base,
+      id: 'low-future',
+      title: 'Low later',
+      dueDate: '2026-10-19',
+      dueTime: '09:00',
+      priority: 'low',
+    };
+    const urgentOverdue: Task = {
+      ...base,
+      id: 'urgent-overdue',
+      title: 'Urgent overdue',
+      dueDate: '2026-10-18',
+      dueTime: '08:00',
+      priority: 'urgent',
+    };
+    const highUpcoming: Task = {
+      ...base,
+      id: 'high-future',
+      title: 'High later',
+      dueDate: '2026-10-19',
+      dueTime: '09:00',
+      priority: 'high',
+    };
+
+    const ordered = prioritizeTasksForNotifications([lowUpcoming, highUpcoming, urgentOverdue], now);
+    expect(ordered.map((t) => t.id)).toEqual(['urgent-overdue', 'high-future', 'low-future']);
+  });
+
+  test('getNotificationSoundSpec maps alarmTone and soundEnabled accurately', () => {
+    expect(getNotificationSoundSpec({ ...dummySettings, alarmTone: 'bell', soundEnabled: true })).toEqual({
+      channelId: 'naggy-persistent-bell',
+      sound: 'bell.wav',
+    });
+    expect(getNotificationSoundSpec({ ...dummySettings, alarmTone: 'bell', soundEnabled: false })).toEqual({
+      channelId: 'naggy-persistent-silent',
+      sound: false,
+    });
   });
 });
 

@@ -117,5 +117,80 @@ describe('Accountability & Nag Analytics Service', () => {
     expect(metrics.firstNagCompletionRate).toBeGreaterThanOrEqual(0);
     expect(metrics.snoozeBreakdown).toBeDefined();
     expect(metrics.snoozeBreakdown.zeroSnoozes).toBeGreaterThanOrEqual(0);
+    expect(metrics.focusStats).toEqual({
+      totalSessions: 0,
+      totalFocusMinutes: 0,
+      todayFocusMinutes: 0,
+    });
+  });
+
+  test('uses real snoozeCount and focus sessions for procrastination & deep focus metrics', () => {
+    const today = getTodayString();
+    const tasks: Task[] = [
+      {
+        id: 't-snoozed',
+        title: 'Heavy procrastinated task',
+        dueDate: today,
+        dueTime: '10:00',
+        isCompleted: false,
+        snoozeCount: 4,
+        priority: 'urgent',
+        remindAtDue: true,
+        reminderIntervalMinutes: 10,
+        escalateReminders: true,
+        isRecurring: false,
+        isArchived: false,
+        isAllDay: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: 't-clean',
+        title: 'Clean task',
+        dueDate: today,
+        dueTime: '09:00',
+        isCompleted: true,
+        completedAt: new Date().toISOString(),
+        snoozeCount: 0,
+        priority: 'normal',
+        remindAtDue: true,
+        reminderIntervalMinutes: 10,
+        escalateReminders: false,
+        isRecurring: false,
+        isArchived: false,
+        isAllDay: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+
+    const focusSessions = [
+      {
+        id: 'f-1',
+        taskId: 't-clean',
+        taskTitle: 'Clean task',
+        mode: 'focus' as const,
+        durationMinutes: 25,
+        completedAt: new Date().toISOString(),
+      },
+      {
+        id: 'f-break',
+        taskId: null,
+        taskTitle: null,
+        mode: 'shortBreak' as const,
+        durationMinutes: 5,
+        completedAt: new Date().toISOString(),
+      },
+    ];
+
+    const metrics = computeAccountabilityMetrics(tasks, focusSessions);
+    expect(metrics.snoozeBreakdown.threePlusSnoozes).toBe(1);
+    expect(metrics.mostPostponedTasks[0].taskId).toBe('t-snoozed');
+    expect(metrics.mostPostponedTasks[0].snoozeCount).toBe(4);
+    expect(metrics.focusStats).toEqual({
+      totalSessions: 1,
+      totalFocusMinutes: 25,
+      todayFocusMinutes: 25,
+    });
   });
 });

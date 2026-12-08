@@ -1,9 +1,11 @@
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import * as DocumentPicker from 'expo-document-picker';
 import { Platform } from 'react-native';
-import { BackupData } from '../types';
+import { BackupData, Priority } from '../types';
 import {
   getAllTasks,
+  getAllTasksIncludingArchived,
   getAllLists,
   getSettings,
   getCompletionHistory,
@@ -12,6 +14,7 @@ import {
   saveSettings,
   addCompletionHistory,
   getDatabase,
+  notifyDatabaseChanged,
 } from '../database';
 
 /**
@@ -32,7 +35,7 @@ export const generateBackupData = (): BackupData => {
     exportedAt: new Date().toISOString(),
     settings: getSettings(),
     lists: getAllLists(),
-    tasks: getAllTasks(),
+    tasks: getAllTasksIncludingArchived(),
     subtasks,
     history: getCompletionHistory(),
   };
@@ -43,6 +46,7 @@ export const generateBackupData = (): BackupData => {
  */
 const ALLOWED_SETTINGS_KEYS = new Set([
   'theme',
+  'language',
   'remindersEnabled',
   'defaultReminderIntervalMinutes',
   'defaultSnoozeMinutes',
@@ -65,6 +69,9 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'naggyPersona',
 ]);
 
+const VALID_PRIORITIES = new Set<Priority>(['none', 'low', 'normal', 'high', 'urgent']);
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB safety limit
+
 /**
  * Validates whether parsed object conforms to BackupData and sanitizes untrusted input
  */
@@ -86,6 +93,9 @@ export const validateBackupPayload = (data: any): { isValid: boolean; error?: st
     if (!t || typeof t !== 'object' || typeof t.id !== 'string' || !t.id.trim() || typeof t.title !== 'string') {
       return { isValid: false, error: 'Backup contains corrupted task records.' };
     }
+    if (t.priority && !VALID_PRIORITIES.has(t.priority)) {
+      t.priority = 'none';
+    }
   }
 
   // Strict list record validation
@@ -93,6 +103,11 @@ export const validateBackupPayload = (data: any): { isValid: boolean; error?: st
     if (!l || typeof l !== 'object' || typeof l.id !== 'string' || typeof l.name !== 'string') {
       return { isValid: false, error: 'Backup contains corrupted list records.' };
     }
+  }
+
+  // Strict completion history validation
+  if (data.history !== undefined && !Array.isArray(data.history)) {
+    return { isValid: false, error: 'Backup contains invalid history collection.' };
   }
 
   // Settings validation & key sanitization
@@ -230,6 +245,17 @@ export const restoreFromBackup = (data: BackupData): { success: boolean; taskCou
 
   try {
     const db = getDatabase();
+    const subtasksByTask = new Map<string, BackupData['subtasks']>();
+    if (Array.isArray(data.subtasks)) {
+      for (const s of data.subtasks) {
+        if (s && s.taskId) {
+          const list = subtasksByTask.get(s.taskId) || [];
+          list.push(s);
+          subtasksByTask.set(s.taskId, list);
+        }
+      }
+    }
+
     db.withTransactionSync(() => {
       // 1. Restore Lists
       for (const list of data.lists) {
@@ -241,21 +267,75 @@ export const restoreFromBackup = (data: BackupData): { success: boolean; taskCou
         saveSettings(data.settings);
       }
 
-      // 3. Restore Tasks
+      // 3. Restore Tasks (merging inline or top-level subtasks cleanly)
       for (const task of data.tasks) {
-        saveTask(task);
+        const mergedSubtasks =
+          Array.isArray(task.subtasks) && task.subtasks.length > 0
+            ? task.subtasks
+            : subtasksByTask.get(task.id) || [];
+        saveTask({
+          ...task,
+          subtasks: mergedSubtasks,
+        });
       }
 
       // 4. Restore Occurrence History
       if (Array.isArray(data.history)) {
         for (const h of data.history) {
-          addCompletionHistory(h);
+          if (h && typeof h.id === 'string' && typeof h.taskId === 'string' && typeof h.completedAt === 'string') {
+            addCompletionHistory(h);
+          }
         }
       }
     });
 
+    notifyDatabaseChanged();
     return { success: true, taskCount: data.tasks.length };
   } catch (err: any) {
     return { success: false, taskCount: 0, error: err.message || 'Failed to restore database' };
+  }
+};
+
+/**
+ * Picks a JSON backup file via native DocumentPicker, validates it, and restores tasks & settings
+ */
+export const importBackupFromFile = async (): Promise<{
+  success: boolean;
+  taskCount: number;
+  canceled?: boolean;
+  error?: string;
+}> => {
+  try {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: ['application/json', 'text/plain', '*/*'],
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+
+    if (result.canceled || !result.assets || result.assets.length === 0) {
+      return { success: false, taskCount: 0, canceled: true };
+    }
+
+    const asset = result.assets[0];
+    if (asset.size && asset.size > MAX_BACKUP_BYTES) {
+      return { success: false, taskCount: 0, error: 'Backup file exceeds 10 MB safety limit.' };
+    }
+
+    let rawText = '';
+    if (Platform.OS === 'web' && asset.file) {
+      rawText = await asset.file.text();
+    } else {
+      const file = new File(asset.uri);
+      rawText = await file.text();
+    }
+
+    if (rawText.length > MAX_BACKUP_BYTES) {
+      return { success: false, taskCount: 0, error: 'Backup file content exceeds 10 MB safety limit.' };
+    }
+
+    const parsed = JSON.parse(rawText);
+    return restoreFromBackup(parsed);
+  } catch (err: any) {
+    return { success: false, taskCount: 0, error: err?.message || 'Failed to read or parse backup JSON.' };
   }
 };

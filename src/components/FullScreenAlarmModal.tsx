@@ -38,6 +38,7 @@ export const FullScreenAlarmModal: React.FC<FullScreenAlarmModalProps> = ({
   onSnooze,
   onDismiss,
   onOpenDetails,
+  onToggleSubtask,
 }) => {
   const { colors, typography, radii, spacing, cardStyle } = useTheme();
   const [pulseAnim] = useState(() => new Animated.Value(1));
@@ -232,13 +233,57 @@ export const FullScreenAlarmModal: React.FC<FullScreenAlarmModalProps> = ({
               </View>
             )}
 
-            {/* Subtasks / Checklist count */}
+            {/* Interactive Subtasks / Checklist */}
             {!!task.subtasks && task.subtasks.length > 0 && (
-              <View style={[styles.subtasksInfo, { marginTop: 14 }]}>
-                <Ionicons name="checkbox-outline" size={16} color={colors.primary} />
-                <Text style={[typography.caption, { color: colors.text, marginLeft: 6, fontWeight: '600' }]}>
-                  {task.subtasks.filter((s) => s.isCompleted).length} of {task.subtasks.length} checklist items completed
-                </Text>
+              <View style={{ marginTop: 14 }}>
+                <View style={styles.subtasksInfo}>
+                  <Ionicons name="checkbox-outline" size={16} color={colors.primary} />
+                  <Text style={[typography.caption, { color: colors.text, marginLeft: 6, fontWeight: '600' }]}>
+                    {task.subtasks.filter((s) => s.isCompleted).length} of {task.subtasks.length} checklist items completed
+                  </Text>
+                </View>
+
+                <View style={{ marginTop: 8, gap: 6 }}>
+                  {task.subtasks.map((sub) => (
+                    <TouchableOpacity
+                      key={sub.id}
+                      onPress={() => onToggleSubtask && onToggleSubtask(sub)}
+                      activeOpacity={0.75}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: sub.isCompleted }}
+                      accessibilityLabel={`Toggle subtask ${sub.title}`}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        backgroundColor: colors.surfaceSecondary,
+                        borderRadius: radii.sm,
+                        paddingVertical: 8,
+                        paddingHorizontal: 10,
+                        gap: 8,
+                      }}
+                    >
+                      <Ionicons
+                        name={sub.isCompleted ? 'checkbox' : 'square-outline'}
+                        size={18}
+                        color={sub.isCompleted ? colors.success : colors.primary}
+                      />
+                      <Text
+                        numberOfLines={2}
+                        style={[
+                          typography.bodySmall,
+                          {
+                            flex: 1,
+                            color: sub.isCompleted ? colors.textMuted : colors.text,
+                            textDecorationLine: sub.isCompleted ? 'line-through' : 'none',
+                            fontWeight: sub.isCompleted ? '400' : '600',
+                          },
+                        ]}
+                      >
+                        {sub.title}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
             )}
           </View>

@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 import {
   Task,
   AppSettings,
+  AlarmTone,
+  Priority,
   ScheduledNotificationRecord,
 } from '../types';
 import {
@@ -38,6 +40,34 @@ export const ACTION_SNOOZE = ACTION_SNOOZE_15; // Backwards-compatible alias
 export const ACTION_SNOOZE_INLINE = 'ACTION_SNOOZE_INLINE';
 export const ACTION_DISMISS = 'ACTION_DISMISS';
 
+export const FOCUS_CHANNEL_ID = 'naggy-focus-timer';
+export const MAX_TOTAL_SCHEDULED_NOTIFICATIONS = 60; // Safe margin below iOS 64-notification hard limit
+
+const TONE_CHANNELS: Record<AlarmTone, { channelId: string; soundFile: string | null; label: string }> = {
+  radar: { channelId: 'naggy-persistent-radar', soundFile: 'radar.wav', label: 'Persistent Nag (Radar)' },
+  classic: { channelId: 'naggy-persistent-classic', soundFile: 'classic.wav', label: 'Persistent Nag (Digital)' },
+  chime: { channelId: 'naggy-persistent-chime', soundFile: 'chime.wav', label: 'Persistent Nag (Chime)' },
+  bell: { channelId: 'naggy-persistent-bell', soundFile: 'bell.wav', label: 'Persistent Nag (Bell)' },
+  none: { channelId: 'naggy-persistent-silent', soundFile: null, label: 'Persistent Nag (Vibration Only)' },
+};
+
+export const getNotificationSoundSpec = (settings: AppSettings): {
+  channelId: string;
+  sound: string | false;
+} => {
+  if (!settings.soundEnabled || settings.alarmTone === 'none') {
+    return {
+      channelId: TONE_CHANNELS.none.channelId,
+      sound: false,
+    };
+  }
+  const config = TONE_CHANNELS[settings.alarmTone] || TONE_CHANNELS.radar;
+  return {
+    channelId: config.channelId,
+    sound: config.soundFile || 'default',
+  };
+};
+
 export interface NotificationPermissionState {
   granted: boolean;
   canAskAgain: boolean;
@@ -49,17 +79,44 @@ export interface NotificationPermissionState {
  */
 export const setupNotificationChannelsAndCategories = async (): Promise<void> => {
   try {
-    // 1. Android Notification Channel with high importance
+    // 1. Android Notification Channels (per alarm tone + focus timer)
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('naggy-persistent', {
-        name: 'Persistent Reminders',
-        description: 'Persistent nagging alarm reminders for incomplete tasks',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 500, 250, 500, 250, 500],
+      const alarmAudioAttributes =
+        Notifications.AndroidAudioUsage && Notifications.AndroidAudioContentType
+          ? {
+              usage: Notifications.AndroidAudioUsage.ALARM,
+              contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+              flags: {
+                enforceAudibility: true,
+                requestHardwareAudioVideoSynchronization: false,
+              },
+            }
+          : undefined;
+
+      for (const cfg of Object.values(TONE_CHANNELS)) {
+        await Notifications.setNotificationChannelAsync(cfg.channelId, {
+          name: cfg.label,
+          description: 'Persistent nagging alarm reminders for incomplete tasks',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 500, 250, 500, 250, 500],
+          lightColor: '#FF5A45',
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+          bypassDnd: true,
+          sound: cfg.soundFile,
+          audioAttributes: cfg.soundFile ? alarmAudioAttributes : undefined,
+          enableLights: true,
+          enableVibrate: true,
+        });
+      }
+
+      await Notifications.setNotificationChannelAsync(FOCUS_CHANNEL_ID, {
+        name: 'Focus Sprint Alerts',
+        description: 'Alerts when a Pomodoro focus session or break finishes',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 400, 200, 400],
         lightColor: '#FF5A45',
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-        bypassDnd: true,
-        sound: 'default',
+        sound: 'chime.wav',
         enableLights: true,
         enableVibrate: true,
       });
@@ -301,28 +358,31 @@ export const computeReminderTriggers = (
  */
 export const scheduleRemindersForTask = async (
   task: Task,
-  settings: AppSettings
-): Promise<void> => {
+  settings: AppSettings,
+  maxBatch = 5
+): Promise<number> => {
   try {
     // 1. Cancel existing notifications registered for this task
     await cancelRemindersForTask(task.id);
 
     // If task is completed, archived, or lacks due date, stop
-    if (task.isCompleted || task.isArchived || !task.dueDate) {
-      return;
+    if (task.isCompleted || task.isArchived || !task.dueDate || maxBatch <= 0) {
+      return 0;
     }
 
     if (!settings.remindersEnabled) {
-      return;
+      return 0;
     }
 
     // 2. Compute future triggers
-    const triggers = computeReminderTriggers(task, settings);
+    const triggers = computeReminderTriggers(task, settings, new Date(), maxBatch);
     if (triggers.length === 0) {
-      return;
+      return 0;
     }
 
     const now = new Date();
+    const { channelId, sound } = getNotificationSoundSpec(settings);
+    let scheduledCount = 0;
 
     // 3. Schedule each trigger
     for (let i = 0; i < triggers.length; i++) {
@@ -352,16 +412,17 @@ export const scheduleRemindersForTask = async (
             nagIndex: i,
           },
           categoryIdentifier: NOTIFICATION_CATEGORY_TASK,
-          sound: settings.soundEnabled ? 'default' : undefined,
+          sound,
           vibrate: settings.vibrationEnabled ? [0, 250, 250, 250] : undefined,
           priority: Notifications.AndroidNotificationPriority.MAX,
           sticky: isSticky,
           autoDismiss: false,
+          ...(Platform.OS === 'ios' ? { interruptionLevel: task.priority === 'urgent' ? 'timeSensitive' : 'active' } : {}),
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
           date: triggerDate,
-          channelId: 'naggy-persistent',
+          channelId,
         },
       });
 
@@ -375,9 +436,13 @@ export const scheduleRemindersForTask = async (
         createdAt: now.toISOString(),
       };
       saveScheduledNotification(record);
+      scheduledCount++;
     }
+
+    return scheduledCount;
   } catch (err) {
     console.warn(`Failed to schedule reminders for task ${task.id}:`, err);
+    return 0;
   }
 };
 
@@ -426,6 +491,33 @@ export const cancelRemindersForTask = async (taskId: string): Promise<void> => {
   } catch (err) {
     console.warn(`Failed to cancel notifications for task ${taskId}:`, err);
   }
+};
+
+const PRIORITY_RANK: Record<Priority, number> = {
+  urgent: 4,
+  high: 3,
+  normal: 2,
+  low: 1,
+  none: 0,
+};
+
+/**
+ * Sort active tasks so overdue, higher-priority, and sooner-due tasks receive OS notification quota first
+ */
+export const prioritizeTasksForNotifications = (tasks: Task[], now = new Date()): Task[] => {
+  return [...tasks].sort((a, b) => {
+    const aOverdue = isTaskOverdue(a.dueDate, a.dueTime, now) ? 1 : 0;
+    const bOverdue = isTaskOverdue(b.dueDate, b.dueTime, now) ? 1 : 0;
+    if (aOverdue !== bOverdue) return bOverdue - aOverdue;
+
+    const aPrio = PRIORITY_RANK[a.priority] ?? 0;
+    const bPrio = PRIORITY_RANK[b.priority] ?? 0;
+    if (aPrio !== bPrio) return bPrio - aPrio;
+
+    const aTime = a.dueDate ? combineDateAndTime(a.dueDate, a.dueTime).getTime() : Number.MAX_SAFE_INTEGER;
+    const bTime = b.dueDate ? combineDateAndTime(b.dueDate, b.dueTime).getTime() : Number.MAX_SAFE_INTEGER;
+    return aTime - bTime;
+  });
 };
 
 /**
@@ -482,12 +574,15 @@ export const reconcileAllNotifications = async (): Promise<void> => {
       // Ignored
     }
 
-    // 3. Limit active scheduled tasks to stay within OS notification quotas (iOS max 64)
-    // We allocate rolling reminders per task for the top 12 most urgent/upcoming tasks
-    const tasksToSchedule = activeTasks.slice(0, 12);
+    // 3. Sort tasks by urgency/due time and allocate rolling triggers strictly under iOS 64-cap
+    const prioritizedTasks = prioritizeTasksForNotifications(activeTasks);
+    let remainingBudget = MAX_TOTAL_SCHEDULED_NOTIFICATIONS;
 
-    for (const task of tasksToSchedule) {
-      await scheduleRemindersForTask(task, settings);
+    for (const task of prioritizedTasks) {
+      if (remainingBudget <= 0) break;
+      const batchLimit = Math.min(5, remainingBudget);
+      const count = await scheduleRemindersForTask(task, settings, batchLimit);
+      remainingBudget -= count;
     }
   } catch (err) {
     console.warn('Failed to reconcile notifications:', err);

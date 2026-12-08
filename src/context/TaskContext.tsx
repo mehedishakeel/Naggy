@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Task, TaskList } from '../types';
 import {
@@ -11,6 +12,7 @@ import {
   deleteList as deleteDbList,
   addCompletionHistory,
   getSettings,
+  subscribeDatabaseChanges,
 } from '../database';
 import {
   scheduleRemindersForTask,
@@ -20,8 +22,9 @@ import {
 import {
   isTaskOverdue,
   getTodayString,
+  formatISODate,
 } from '../utils/date';
-import { calculateNextOccurrence } from '../utils/recurrence';
+import { calculateNextOccurrence, reconcileMissedOccurrences } from '../utils/recurrence';
 import { syncStickyNotification } from '../services/stickyNotification';
 import { syncWidgetData } from '../services/widgetSync';
 
@@ -37,6 +40,7 @@ interface TaskContextValue {
   isLoading: boolean;
   undoAction: UndoAction | null;
   refreshTasks: () => void;
+  reconcileRecurringPolicies: () => Promise<void>;
   createTask: (taskData: Partial<Task>) => Promise<Task>;
   updateTask: (task: Task) => Promise<void>;
   completeTask: (taskId: string) => Promise<void>;
@@ -76,6 +80,8 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [isLoading] = useState(false);
   const [undoAction, setUndoAction] = useState<UndoAction | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const isReconcilingRef = useRef(false);
 
   const refreshTasks = useCallback(() => {
     try {
@@ -83,10 +89,88 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const loadedLists = getAllLists();
       setTasks(loadedTasks);
       setLists(loadedLists);
+      setNowTick(Date.now());
     } catch (e) {
       console.warn('Failed to load tasks/lists:', e);
     }
   }, []);
+
+  /**
+   * Apply missedOccurrencePolicy ('skip' | 'reschedule_today') to past-due recurring tasks
+   */
+  const reconcileRecurringPolicies = useCallback(async () => {
+    if (isReconcilingRef.current) return;
+    isReconcilingRef.current = true;
+    try {
+      const currentSettings = getSettings();
+      if (currentSettings.missedOccurrencePolicy === 'keep_overdue') {
+        return;
+      }
+
+      const currentTasks = getAllTasks();
+      const now = new Date();
+      let changed = false;
+
+      for (const task of currentTasks) {
+        if (!task.isCompleted && !task.isArchived && task.isRecurring && task.recurrenceRule && task.dueDate) {
+          const reconciledDate = reconcileMissedOccurrences(
+            task.dueDate,
+            task.recurrenceRule,
+            currentSettings.missedOccurrencePolicy,
+            now
+          );
+          if (reconciledDate !== task.dueDate) {
+            const updated: Task = {
+              ...task,
+              dueDate: reconciledDate,
+              snoozeUntil: null,
+              updatedAt: now.toISOString(),
+            };
+            saveDbTask(updated);
+            await scheduleRemindersForTask(updated, currentSettings);
+            changed = true;
+          }
+        }
+      }
+
+      if (changed) {
+        refreshTasks();
+      }
+    } catch (err) {
+      console.warn('Failed to reconcile recurring policies:', err);
+    } finally {
+      isReconcilingRef.current = false;
+    }
+  }, [refreshTasks]);
+
+  useEffect(() => {
+    const initTimer = setTimeout(() => {
+      reconcileRecurringPolicies();
+    }, 0);
+
+    const unsubscribeDb = subscribeDatabaseChanges(() => {
+      refreshTasks();
+    });
+
+    const interval = setInterval(() => {
+      setNowTick(Date.now());
+    }, 60000);
+
+    const appSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        setNowTick(Date.now());
+        reconcileRecurringPolicies();
+        refreshTasks();
+      }
+    });
+
+    return () => {
+      clearTimeout(initTimer);
+      unsubscribeDb();
+      clearInterval(interval);
+      appSub.remove();
+    };
+  }, [reconcileRecurringPolicies, refreshTasks]);
 
   // Create Task
   const createTask = async (taskData: Partial<Task>): Promise<Task> => {
@@ -113,6 +197,8 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : settings.defaultReminderIntervalMinutes,
       escalateReminders: taskData.escalateReminders ?? settings.escalationEnabled,
       snoozeUntil: null,
+      snoozeCount: 0,
+      lastSnoozedAt: null,
       isCompleted: false,
       completedAt: null,
       isArchived: false,
@@ -255,12 +341,15 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Ignored
     }
 
+    const nowIso = new Date().toISOString();
     const snoozeUntil = new Date(Date.now() + minutes * 60 * 1000).toISOString();
     const settings = getSettings();
     const updatedTask: Task = {
       ...target,
       snoozeUntil,
-      updatedAt: new Date().toISOString(),
+      snoozeCount: (target.snoozeCount ?? 0) + 1,
+      lastSnoozedAt: nowIso,
+      updatedAt: nowIso,
     };
 
     saveDbTask(updatedTask);
@@ -312,17 +401,17 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshTasks();
   };
 
-  // Derived filtered views
+  // Derived filtered views (recomputed automatically on task edits and 60s/AppState clock ticks)
   const overdueTasks = useMemo(() => {
-    const currentDate = new Date();
+    const currentDate = new Date(nowTick);
     return tasks.filter(
       (t) => !t.isCompleted && !t.isArchived && t.dueDate && isTaskOverdue(t.dueDate, t.dueTime, currentDate)
     );
-  }, [tasks]);
+  }, [tasks, nowTick]);
 
   const todayTasks = useMemo(() => {
-    const todayStr = getTodayString();
-    const currentDate = new Date();
+    const currentDate = new Date(nowTick);
+    const todayStr = formatISODate(currentDate);
     return tasks.filter(
       (t) =>
         !t.isCompleted &&
@@ -330,28 +419,28 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
         t.dueDate === todayStr &&
         !isTaskOverdue(t.dueDate, t.dueTime, currentDate)
     );
-  }, [tasks]);
+  }, [tasks, nowTick]);
 
   const upcomingTasks = useMemo(() => {
-    const todayStr = getTodayString();
+    const todayStr = formatISODate(new Date(nowTick));
     return tasks.filter((t) => {
       if (t.isCompleted || t.isArchived || !t.dueDate) return false;
       return t.dueDate > todayStr;
     });
-  }, [tasks]);
+  }, [tasks, nowTick]);
 
   const completedTasks = useMemo(() => {
     return tasks.filter((t) => t.isCompleted && !t.isArchived);
   }, [tasks]);
 
   const todayProgress = useMemo(() => {
-    const todayStr = getTodayString();
+    const todayStr = formatISODate(new Date(nowTick));
     const tasksForToday = tasks.filter((t) => t.dueDate === todayStr);
     const completedForToday = tasksForToday.filter((t) => t.isCompleted).length;
     const total = tasksForToday.length;
     const percentage = total > 0 ? Math.round((completedForToday / total) * 100) : 0;
     return { total, completed: completedForToday, percentage };
-  }, [tasks]);
+  }, [tasks, nowTick]);
 
   // Synchronize sticky lock screen notification & widget payload
   useEffect(() => {
@@ -387,6 +476,7 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         undoAction,
         refreshTasks,
+        reconcileRecurringPolicies,
         createTask,
         updateTask,
         completeTask,

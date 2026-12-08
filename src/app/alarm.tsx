@@ -9,7 +9,7 @@ export default function AlarmScreen() {
   const { taskId } = useLocalSearchParams<{ taskId: string }>();
   const router = useRouter();
   const { colors, typography } = useTheme();
-  const { tasks, completeTask, snoozeTask } = useTasks();
+  const { tasks, completeTask, snoozeTask, updateTask } = useTasks();
 
   const task = tasks.find((t) => t.id === taskId);
 
@@ -34,6 +34,12 @@ export default function AlarmScreen() {
       onSnooze={async (id, mins) => {
         await snoozeTask(id, mins);
         router.back();
+      }}
+      onToggleSubtask={async (sub) => {
+        const nextSubtasks = (task.subtasks || []).map((s) =>
+          s.id === sub.id ? { ...s, isCompleted: !s.isCompleted } : s
+        );
+        await updateTask({ ...task, subtasks: nextSubtasks });
       }}
       onDismiss={() => {
         router.back();

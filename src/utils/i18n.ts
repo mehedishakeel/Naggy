@@ -24,7 +24,17 @@ export const translations = {
     tabToday: 'Today',
     tabAgenda: 'Agenda',
     tabInbox: 'Lists',
+    tabAnalytics: 'Analytics',
     tabSettings: 'Settings',
+
+    // Language
+    language: 'Language',
+    english: 'English',
+    bengali: 'বাংলা',
+    startOfWeek: 'Start of Week',
+    sunday: 'Sunday',
+    monday: 'Monday',
+    showCompletedByDefault: 'Expand Completed Tasks',
 
     // Home / Today
     greetingMorning: 'Good morning',
@@ -166,7 +176,15 @@ export const translations = {
     tabToday: 'আজ',
     tabAgenda: 'এজেন্ডা',
     tabInbox: 'তালিকা',
+    tabAnalytics: 'বিশ্লেষণ',
     tabSettings: 'সেটিংস',
+    language: 'ভাষা',
+    english: 'English',
+    bengali: 'বাংলা',
+    startOfWeek: 'সপ্তাহের শুরু',
+    sunday: 'রবিবার',
+    monday: 'সোমবার',
+    showCompletedByDefault: 'সম্পন্ন কাজ দেখান',
     greetingMorning: 'শুভ সকাল',
     greetingAfternoon: 'শুভ দুপুর',
     greetingEvening: 'শুভ সন্ধ্যা',
@@ -220,7 +238,8 @@ export const getLanguage = (): Language => {
   return currentLanguage;
 };
 
-export const t = (key: keyof typeof translations.en): string => {
-  const dict = translations[currentLanguage] || translations.en;
+export const t = (key: keyof typeof translations.en, langOverride?: Language): string => {
+  const activeLang = langOverride || currentLanguage;
+  const dict = translations[activeLang] || translations.en;
   return (dict as any)[key] || translations.en[key] || String(key);
 };

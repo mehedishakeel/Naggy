@@ -18,10 +18,11 @@ import { useTheme } from '../../context/ThemeContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { useTasks } from '../../context/TaskContext';
-import { exportBackupJSON, exportTasksCSV } from '../../utils/backup';
+import { exportBackupJSON, exportTasksCSV, importBackupFromFile } from '../../utils/backup';
 import { clearCompletedTasks, resetDatabase } from '../../database';
-import { MissedOccurrencePolicy, AlarmTone, NuclearChallengeType, NaggyPersona } from '../../types';
+import { MissedOccurrencePolicy, AlarmTone, NuclearChallengeType, NaggyPersona, AppLanguage } from '../../types';
 import { NuclearChallengeModal } from '../../components/NuclearChallengeModal';
+import { useTranslation } from '../../hooks/useTranslation';
 
 import { getCurrentAppVersion, promptForUpdates } from '../../services/updates';
 import {
@@ -37,7 +38,8 @@ export default function SettingsScreen() {
   const { colors, typography, spacing, radii, mode, setThemeMode, cardStyle } = useTheme();
   const { settings, updateSettings, refreshSettings } = useSettings();
   const { permissionState, requestPermission, reconcile } = useNotifications();
-  const { refreshTasks, overdueTasks, todayTasks } = useTasks();
+  const { refreshTasks, reconcileRecurringPolicies, overdueTasks, todayTasks } = useTasks();
+  const { t } = useTranslation();
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [playingTone, setPlayingTone] = useState<AlarmTone | null>(null);
   const [previewingPersona, setPreviewingPersona] = useState<NaggyPersona | null>(null);
@@ -103,6 +105,23 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleImportJSON = async () => {
+    const result = await importBackupFromFile();
+    if (result.canceled) return;
+    if (result.success) {
+      refreshSettings();
+      refreshTasks();
+      await reconcileRecurringPolicies();
+      await reconcile();
+      Alert.alert(
+        'Backup Restored',
+        `Successfully imported ${result.taskCount} task${result.taskCount === 1 ? '' : 's'} and preferences.`
+      );
+    } else {
+      Alert.alert('Import Failed', result.error || 'Could not restore backup file');
+    }
+  };
+
   const handleClearCompleted = () => {
     Alert.alert(
       'Clear Completed Tasks',
@@ -152,7 +171,7 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }]}>
-        <Text style={[typography.titleLarge, { color: colors.text, fontWeight: '800' }]}>Settings</Text>
+        <Text style={[typography.titleLarge, { color: colors.text, fontWeight: '800' }]}>{t('settings')}</Text>
       </View>
 
       <ScrollView
@@ -162,10 +181,10 @@ export default function SettingsScreen() {
         {/* 1. APPEARANCE */}
         <View style={styles.section}>
           <Text style={[typography.caption, styles.sectionTitle, { color: colors.textSecondary, fontWeight: '700' }]}>
-            APPEARANCE
+            {t('appearance')}
           </Text>
           <View style={[styles.card, cardStyle, { borderRadius: radii.xl }]}>
-            <View style={styles.themeSelectorRow}>
+            <View style={[styles.themeSelectorRow, { borderBottomColor: colors.borderSubtle, borderBottomWidth: 1 }]}>
               {(['system', 'light', 'dark'] as const).map((m) => (
                 <TouchableOpacity
                   key={m}
@@ -192,6 +211,97 @@ export default function SettingsScreen() {
                   </Text>
                 </TouchableOpacity>
               ))}
+            </View>
+
+            {/* Language Selector */}
+            <View style={[styles.settingRow, { borderBottomColor: colors.borderSubtle, borderBottomWidth: 1 }]}>
+              <View style={styles.rowLabelContainer}>
+                <Text style={[typography.bodyMedium, { color: colors.text, fontWeight: '600' }]}>{t('language')}</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Display language for tabs and labels
+                </Text>
+              </View>
+              <View style={styles.optionsRow}>
+                {([
+                  { code: 'en' as AppLanguage, label: t('english') },
+                  { code: 'bn' as AppLanguage, label: t('bengali') },
+                ]).map((langOpt) => (
+                  <TouchableOpacity
+                    key={langOpt.code}
+                    onPress={() => updateSettings({ language: langOpt.code })}
+                    style={[
+                      styles.optionChip,
+                      {
+                        backgroundColor:
+                          (settings.language || 'en') === langOpt.code ? colors.primary : colors.surfaceSecondary,
+                        borderRadius: radii.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.micro,
+                        { color: (settings.language || 'en') === langOpt.code ? '#FFFFFF' : colors.text },
+                      ]}
+                    >
+                      {langOpt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Expand Completed Tasks Default */}
+            <View style={[styles.settingRow, { borderBottomColor: colors.borderSubtle, borderBottomWidth: 1 }]}>
+              <View style={styles.rowLabelContainer}>
+                <Text style={[typography.bodyMedium, { color: colors.text, fontWeight: '600' }]}>
+                  {t('showCompletedByDefault')}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Keep finished today tasks visible on the home screen
+                </Text>
+              </View>
+              <Switch
+                value={settings.showCompletedTasks}
+                onValueChange={(val) => updateSettings({ showCompletedTasks: val })}
+                trackColor={{ false: colors.border, true: colors.primary }}
+              />
+            </View>
+
+            {/* Start of Week */}
+            <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
+              <View style={styles.rowLabelContainer}>
+                <Text style={[typography.bodyMedium, { color: colors.text, fontWeight: '600' }]}>
+                  {t('startOfWeek')}
+                </Text>
+              </View>
+              <View style={styles.optionsRow}>
+                {([
+                  { val: 0 as const, label: t('sunday') },
+                  { val: 1 as const, label: t('monday') },
+                ]).map((w) => (
+                  <TouchableOpacity
+                    key={w.val}
+                    onPress={() => updateSettings({ startOfWeek: w.val })}
+                    style={[
+                      styles.optionChip,
+                      {
+                        backgroundColor: settings.startOfWeek === w.val ? colors.primary : colors.surfaceSecondary,
+                        borderRadius: radii.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.micro,
+                        { color: settings.startOfWeek === w.val ? '#FFFFFF' : colors.text },
+                      ]}
+                    >
+                      {w.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
           </View>
         </View>
@@ -373,7 +483,10 @@ export default function SettingsScreen() {
               </View>
               <Switch
                 value={settings.soundEnabled}
-                onValueChange={(val) => updateSettings({ soundEnabled: val })}
+                onValueChange={(val) => {
+                  updateSettings({ soundEnabled: val });
+                  reconcile();
+                }}
                 trackColor={{ false: colors.border, true: colors.primary }}
               />
             </View>
@@ -609,7 +722,10 @@ export default function SettingsScreen() {
                     }}
                   >
                     <TouchableOpacity
-                      onPress={() => updateSettings({ alarmTone: tone.id })}
+                      onPress={() => {
+                        updateSettings({ alarmTone: tone.id });
+                        reconcile();
+                      }}
                       style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
                       activeOpacity={0.7}
                     >
@@ -973,7 +1089,11 @@ export default function SettingsScreen() {
             {missedOptions.map((opt) => (
               <TouchableOpacity
                 key={opt.value}
-                onPress={() => updateSettings({ missedOccurrencePolicy: opt.value })}
+                onPress={async () => {
+                  updateSettings({ missedOccurrencePolicy: opt.value });
+                  await reconcileRecurringPolicies();
+                  await reconcile();
+                }}
                 style={[
                   styles.radioRow,
                   {
@@ -1015,7 +1135,20 @@ export default function SettingsScreen() {
               <View style={styles.actionLeft}>
                 <Ionicons name="download-outline" size={18} color={colors.primary} />
                 <Text style={[typography.bodyMedium, { color: colors.text, marginLeft: 12 }]}>
-                  Export Backup (JSON)
+                  {t('exportBackup')}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handleImportJSON}
+              style={[styles.actionRow, { borderBottomColor: colors.borderSubtle, borderBottomWidth: 1 }]}
+            >
+              <View style={styles.actionLeft}>
+                <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
+                <Text style={[typography.bodyMedium, { color: colors.text, marginLeft: 12 }]}>
+                  {t('importBackup')}
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />

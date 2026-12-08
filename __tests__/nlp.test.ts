@@ -60,4 +60,26 @@ describe('Natural Language Task Parser', () => {
     const longResult = parseNaturalLanguageTask(longInput);
     expect(longResult.cleanTitle.length).toBeLessThanOrEqual(500);
   });
+
+  test('strips voice command prefixes and parses tonight / next weekday / half hour', () => {
+    const taxRes = parseNaturalLanguageTask('Nag me to submit taxes tomorrow at 2pm');
+    expect(taxRes.cleanTitle).toBe('submit taxes');
+    expect(taxRes.dueTime).toBe('14:00');
+    expect(taxRes.dueDate).toBeDefined();
+
+    const dentistRes = parseNaturalLanguageTask('Dentist appointment next Monday at 10am urgent');
+    expect(dentistRes.cleanTitle).toBe('Dentist appointment');
+    expect(dentistRes.dueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(dentistRes.dueTime).toBe('10:00');
+    expect(dentistRes.priority).toBe('urgent');
+
+    const tonightRes = parseNaturalLanguageTask('Remind me to call mom tonight');
+    expect(tonightRes.cleanTitle).toBe('call mom');
+    expect(tonightRes.dueTime).toBe('20:00');
+    expect(tonightRes.dueDate).toBeDefined();
+
+    const halfHourRes = parseNaturalLanguageTask('Stretch legs in half an hour');
+    expect(halfHourRes.cleanTitle).toBe('Stretch legs');
+    expect(halfHourRes.dueTime).toMatch(/^\d{2}:\d{2}$/);
+  });
 });

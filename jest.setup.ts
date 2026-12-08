@@ -14,7 +14,13 @@ jest.mock('expo-notifications', () => ({
   AndroidNotificationPriority: { MAX: 'max', HIGH: 'high', DEFAULT: 'default', LOW: 'low', MIN: 'min' },
   AndroidImportance: { MAX: 5, HIGH: 4, DEFAULT: 3, LOW: 2, MIN: 1 },
   AndroidNotificationVisibility: { PUBLIC: 1 },
+  AndroidAudioUsage: { ALARM: 4, NOTIFICATION: 5 },
+  AndroidAudioContentType: { SONIFICATION: 4 },
   SchedulableTriggerInputTypes: { DATE: 'date' },
+}));
+
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: jest.fn().mockResolvedValue({ canceled: true, assets: null }),
 }));
 
 jest.mock('expo-file-system', () => ({

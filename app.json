@@ -49,7 +49,12 @@
         {
           "icon": "./assets/icon.png",
           "color": "#FF5A45",
-          "sounds": []
+          "sounds": [
+            "./assets/sounds/radar.wav",
+            "./assets/sounds/classic.wav",
+            "./assets/sounds/chime.wav",
+            "./assets/sounds/bell.wav"
+          ]
         }
       ],
       "expo-font",

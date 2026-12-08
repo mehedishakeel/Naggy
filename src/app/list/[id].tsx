@@ -2,7 +2,7 @@ import React from 'react';
 import {
   View,
   Text,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   StyleSheet,
   Alert,
@@ -11,6 +11,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useTasks } from '../../context/TaskContext';
+import { useFocus } from '../../context/FocusContext';
 import { TaskItem } from '../../components/TaskItem';
 import { EmptyState } from '../../components/EmptyState';
 
@@ -18,6 +19,7 @@ export default function ListDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { colors, typography, spacing, radii } = useTheme();
+  const { openFocusModal } = useFocus();
   const { lists, tasks, completeTask, reopenTask, deleteTask, snoozeTask, deleteList } = useTasks();
 
 
@@ -103,31 +105,31 @@ export default function ListDetailScreen() {
       </View>
 
       {/* Task List */}
-      <ScrollView
+      <FlatList
+        data={filteredTasks}
+        keyExtractor={(item) => item.id}
         contentContainerStyle={[styles.content, { paddingHorizontal: spacing.lg, paddingBottom: 40 }]}
         showsVerticalScrollIndicator={false}
-      >
-        {filteredTasks.length > 0 ? (
-          filteredTasks.map((task) => (
-            <TaskItem
-              key={task.id}
-              task={task}
-              onPress={() => router.push(`/task/${task.id}`)}
-              onToggleComplete={() =>
-                task.isCompleted ? reopenTask(task.id) : completeTask(task.id)
-              }
-              onSnoozeQuick={() => snoozeTask(task.id, 15)}
-              onDelete={() => deleteTask(task.id)}
-            />
-          ))
-        ) : (
+        renderItem={({ item: task }) => (
+          <TaskItem
+            task={task}
+            onPress={() => router.push(`/task/${task.id}`)}
+            onToggleComplete={() =>
+              task.isCompleted ? reopenTask(task.id) : completeTask(task.id)
+            }
+            onSnoozeQuick={() => snoozeTask(task.id, 15)}
+            onStartFocus={() => openFocusModal(task)}
+            onDelete={() => deleteTask(task.id)}
+          />
+        )}
+        ListEmptyComponent={
           <EmptyState
             icon="checkmark-circle-outline"
             title="List is clear"
             description="No tasks currently in this list."
           />
-        )}
-      </ScrollView>
+        }
+      />
     </View>
   );
 }

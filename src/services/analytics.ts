@@ -1,6 +1,14 @@
-import { Task } from '../types';
-import { getDatabase } from '../database';
-import { getTodayString } from '../utils/date';
+import { Task, FocusSession } from '../types';
+import { getDatabase, getFocusSessions } from '../database';
+import { getTodayString, formatISODate } from '../utils/date';
+
+const toLocalDayString = (isoOrDate: string): string => {
+  if (!isoOrDate) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(isoOrDate)) return isoOrDate;
+  const parsed = new Date(isoOrDate);
+  if (isNaN(parsed.getTime())) return isoOrDate.split('T')[0];
+  return formatISODate(parsed);
+};
 
 export interface DayActivity {
   date: string; // YYYY-MM-DD
@@ -13,6 +21,7 @@ export interface SnoozedTaskStat {
   title: string;
   priority: string;
   dueDate: string | null;
+  snoozeCount: number;
 }
 
 export type NagResistanceGrade = 'A+' | 'A' | 'B' | 'C' | 'D' | 'F';
@@ -21,6 +30,12 @@ export interface SnoozeDistribution {
   zeroSnoozes: number;
   oneToTwoSnoozes: number;
   threePlusSnoozes: number;
+}
+
+export interface FocusStats {
+  totalSessions: number;
+  totalFocusMinutes: number;
+  todayFocusMinutes: number;
 }
 
 export interface AccountabilityMetrics {
@@ -42,6 +57,7 @@ export interface AccountabilityMetrics {
   nagEfficiencyGrade: NagResistanceGrade;
   firstNagCompletionRate: number; // 0 - 100
   snoozeBreakdown: SnoozeDistribution;
+  focusStats: FocusStats;
 }
 
 /**
@@ -65,7 +81,7 @@ export const calculateStreaks = (completionDates: string[]): { currentStreak: nu
   const todayStr = getTodayString();
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().split('T')[0];
+  const yesterdayStr = formatISODate(yesterday);
 
   // Current streak calculation:
   // Starts if completed today or yesterday
@@ -83,9 +99,9 @@ export const calculateStreaks = (completionDates: string[]): { currentStreak: nu
   }
 
   if (checkDate.getTime() > 0) {
-    let cursor = new Date(checkDate);
+    const cursor = new Date(checkDate);
     while (true) {
-      const dateStr = cursor.toISOString().split('T')[0];
+      const dateStr = formatISODate(cursor);
       if (uniqueDates.includes(dateStr)) {
         currentStreak++;
         cursor.setDate(cursor.getDate() - 1);
@@ -207,10 +223,13 @@ export const generateDailyBriefing = ({
 /**
  * Computes full Accountability & Nag Analytics metrics
  */
-export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMetrics => {
+export const computeAccountabilityMetrics = (
+  allTasks: Task[],
+  explicitFocusSessions?: FocusSession[]
+): AccountabilityMetrics => {
   const db = getDatabase();
 
-  // 1. Completion history dates
+  // 1. Completion history dates (local timezone normalized)
   let historyRows: { completed_at: string; due_date: string }[] = [];
   try {
     historyRows = db.getAllSync<{ completed_at: string; due_date: string }>(
@@ -222,8 +241,10 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
 
   const completedTasks = allTasks.filter((t) => t.isCompleted);
   const completionDates = [
-    ...historyRows.map((h) => h.completed_at.split('T')[0]),
-    ...completedTasks.map((t) => (t.completedAt ? t.completedAt.split('T')[0] : t.dueDate)).filter(Boolean) as string[],
+    ...historyRows.map((h) => toLocalDayString(h.completed_at)),
+    ...completedTasks
+      .map((t) => (t.completedAt ? toLocalDayString(t.completedAt) : t.dueDate))
+      .filter(Boolean) as string[],
   ];
 
   const { currentStreak, bestStreak } = calculateStreaks(completionDates);
@@ -236,14 +257,14 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
   const totalCompleted = completedTasks.length;
   const completionRate = totalTasks > 0 ? Math.round((totalCompleted / totalTasks) * 100) : 0;
 
-  // 4. Weekly trend (last 7 days)
+  // 4. Weekly trend (last 7 local days)
   const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const weeklyTrend: DayActivity[] = [];
 
   for (let i = 6; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
+    const dateStr = formatISODate(d);
     const dayLabel = weekDays[d.getDay()];
 
     const count = completionDates.filter((c) => c === dateStr).length;
@@ -254,18 +275,7 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
     });
   }
 
-  // 5. Most postponed tasks (tasks with snoozeUntil or recurring postponements)
-  const postponedList: SnoozedTaskStat[] = allTasks
-    .filter((t) => !t.isArchived && (t.snoozeUntil || t.reminderIntervalMinutes > 0))
-    .slice(0, 5)
-    .map((t) => ({
-      taskId: t.id,
-      title: t.title,
-      priority: t.priority,
-      dueDate: t.dueDate || null,
-    }));
-
-  // 6. Daily briefing
+  // 5. Daily briefing
   const todayStr = getTodayString();
   const overdueCount = allTasks.filter(
     (t) => !t.isCompleted && !t.isArchived && t.dueDate && t.dueDate < todayStr
@@ -274,8 +284,25 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
     (t) => !t.isCompleted && !t.isArchived && t.dueDate === todayStr
   ).length;
   const completedTodayCount = completedTasks.filter(
-    (t) => t.dueDate === todayStr || (t.completedAt && t.completedAt.startsWith(todayStr))
+    (t) => t.dueDate === todayStr || (t.completedAt && toLocalDayString(t.completedAt) === todayStr)
   ).length;
+
+  // 6. Most postponed tasks (real snoozeCount ranked descending, or actively snoozed/overdue tasks)
+  const postponedList: SnoozedTaskStat[] = allTasks
+    .filter(
+      (t) =>
+        !t.isArchived &&
+        ((t.snoozeCount ?? 0) > 0 || !!t.snoozeUntil || (!t.isCompleted && !!t.dueDate && t.dueDate < todayStr))
+    )
+    .sort((a, b) => (b.snoozeCount ?? 0) - (a.snoozeCount ?? 0))
+    .slice(0, 5)
+    .map((t) => ({
+      taskId: t.id,
+      title: t.title,
+      priority: t.priority,
+      dueDate: t.dueDate || null,
+      snoozeCount: t.snoozeCount ?? (t.snoozeUntil ? 1 : 0),
+    }));
 
   const briefing = generateDailyBriefing({
     overdueCount,
@@ -284,14 +311,26 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
     currentStreak,
   });
 
-  // 7. Procrastination Score, Nag Efficiency Grade, and Snooze Breakdown
+  // 7. Procrastination Score, Nag Efficiency Grade, and Snooze Breakdown (prefer real snoozeCount)
   let zeroSnoozes = 0;
   let oneToTwoSnoozes = 0;
   let threePlusSnoozes = 0;
 
   for (const t of allTasks.filter((task) => !task.isArchived)) {
+    const snoozes = t.snoozeCount ?? 0;
+
+    if (snoozes >= 3) {
+      threePlusSnoozes++;
+      continue;
+    }
+    if (snoozes >= 1) {
+      oneToTwoSnoozes++;
+      continue;
+    }
+
     if (t.isCompleted) {
-      if (t.dueDate && t.dueTime && t.completedAt) {
+      // Only fall back to completion-delay heuristics for legacy records lacking tracked snoozeCount
+      if (t.snoozeCount === undefined && t.dueDate && t.dueTime && t.completedAt) {
         try {
           const scheduled = new Date(`${t.dueDate}T${t.dueTime}:00`);
           const completed = new Date(t.completedAt);
@@ -309,12 +348,10 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
       } else {
         zeroSnoozes++;
       }
-    } else {
-      if (t.snoozeUntil) {
-        oneToTwoSnoozes++;
-      } else if (t.dueDate && t.dueDate < todayStr) {
-        threePlusSnoozes++;
-      }
+    } else if (t.snoozeUntil) {
+      oneToTwoSnoozes++;
+    } else if (t.dueDate && t.dueDate < todayStr) {
+      threePlusSnoozes++;
     }
   }
 
@@ -357,6 +394,14 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
     nagEfficiencyGrade = 'F';
   }
 
+  // 8. Pomodoro Focus Sessions Stats
+  const focusSessions = (explicitFocusSessions ?? getFocusSessions()).filter((s) => s.mode === 'focus');
+  const totalSessions = focusSessions.length;
+  const totalFocusMinutes = focusSessions.reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
+  const todayFocusMinutes = focusSessions
+    .filter((s) => toLocalDayString(s.completedAt) === todayStr)
+    .reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
+
   return {
     currentStreak,
     bestStreak,
@@ -374,6 +419,11 @@ export const computeAccountabilityMetrics = (allTasks: Task[]): AccountabilityMe
       zeroSnoozes,
       oneToTwoSnoozes,
       threePlusSnoozes,
+    },
+    focusStats: {
+      totalSessions,
+      totalFocusMinutes,
+      todayFocusMinutes,
     },
   };
 };

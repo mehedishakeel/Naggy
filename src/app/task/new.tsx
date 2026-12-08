@@ -19,11 +19,13 @@ import { Priority, RecurrenceRule, RecurrenceFrequency, Subtask } from '../../ty
 import {
   getTodayString,
   formatISODate,
+  formatDisplayDate,
   formatDisplayTime,
   getTimeAfterMinutes,
   getRelativeDueDescription,
 } from '../../utils/date';
 import { parseNaturalLanguageTask } from '../../utils/nlp';
+import { CalendarDateModal } from '../../components/CalendarDateModal';
 
 export default function NewTaskModal() {
   const router = useRouter();
@@ -48,9 +50,10 @@ export default function NewTaskModal() {
   const [reminderInterval, setReminderInterval] = useState<number>(settings.defaultReminderIntervalMinutes);
   const [escalate, setEscalate] = useState(settings.escalationEnabled);
 
-  // Subtasks
+  // Subtasks & Date Picker
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
 
   // Quick relative time offset handler
   const handleQuickOffset = (minutes: number) => {
@@ -282,6 +285,41 @@ export default function NewTaskModal() {
                 No Due Date
               </Text>
             </TouchableOpacity>
+
+            {(() => {
+              const isPresetDate =
+                dueDate === null ||
+                dueDate === getTodayString() ||
+                dueDate === formatISODate(addDays(new Date(), 1)) ||
+                dueDate === formatISODate(addDays(new Date(), 7));
+
+              return (
+                <TouchableOpacity
+                  onPress={() => setIsCalendarOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open calendar date picker"
+                  style={[
+                    styles.chip,
+                    {
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      backgroundColor: !isPresetDate ? colors.primary : colors.surfaceSecondary,
+                      borderRadius: radii.xs,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="calendar-outline"
+                    size={12}
+                    color={!isPresetDate ? '#FFFFFF' : colors.primary}
+                  />
+                  <Text style={[typography.micro, { color: !isPresetDate ? '#FFFFFF' : colors.primary, fontWeight: '600' }]}>
+                    {!isPresetDate && dueDate ? formatDisplayDate(dueDate) : 'Pick Date...'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })()}
           </View>
 
           {/* Time & All-Day toggle */}
@@ -717,6 +755,14 @@ export default function NewTaskModal() {
           </Text>
         </TouchableOpacity>
       </ScrollView>
+
+      <CalendarDateModal
+        visible={isCalendarOpen}
+        selectedDate={dueDate}
+        startOfWeek={settings.startOfWeek}
+        onSelectDate={(dateStr) => setDueDate(dateStr)}
+        onClose={() => setIsCalendarOpen(false)}
+      />
     </View>
   );
 }

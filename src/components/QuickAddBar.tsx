@@ -60,6 +60,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({ onAddTask, onOpenFullM
         {text.trim().length > 0 ? (
           <TouchableOpacity
             onPress={handleSubmit}
+            accessibilityRole="button"
+            accessibilityLabel="Add task"
             activeOpacity={0.8}
             style={[
               styles.submitBtn,
@@ -80,6 +82,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({ onAddTask, onOpenFullM
           <View style={styles.rightIconsGroup}>
             <TouchableOpacity
               onPress={() => setIsVoiceModalOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open voice dictation capture"
               activeOpacity={0.7}
               style={[
                 styles.iconBtn,
@@ -95,6 +99,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({ onAddTask, onOpenFullM
 
             <TouchableOpacity
               onPress={onOpenFullModal}
+              accessibilityRole="button"
+              accessibilityLabel="Open full new task modal"
               activeOpacity={0.7}
               style={[
                 styles.iconBtn,

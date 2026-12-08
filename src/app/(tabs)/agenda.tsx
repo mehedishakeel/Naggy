@@ -3,14 +3,18 @@ import {
   View,
   Text,
   ScrollView,
+  FlatList,
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { addDays, format, isSameDay } from 'date-fns';
+import { addDays, format, isSameDay, startOfWeek } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useTasks } from '../../context/TaskContext';
+import { useSettings } from '../../context/SettingsContext';
+import { useFocus } from '../../context/FocusContext';
+import { useTranslation } from '../../hooks/useTranslation';
 import { TaskItem } from '../../components/TaskItem';
 import { EmptyState } from '../../components/EmptyState';
 import { TagFilterBar, filterTasksByTag } from '../../components/TagFilterBar';
@@ -20,16 +24,19 @@ export default function AgendaScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { colors, typography, spacing, radii, cardStyle } = useTheme();
+  const { settings } = useSettings();
+  const { openFocusModal } = useFocus();
+  const { t } = useTranslation();
   const { tasks, lists, completeTask, reopenTask, deleteTask, snoozeTask } = useTasks();
 
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
-  // Generate 14 days strip starting from today
-  const daysStrip = React.useMemo(
-    () => Array.from({ length: 14 }).map((_, idx) => addDays(new Date(), idx)),
-    []
-  );
+  // Generate 14 days strip aligned to user's startOfWeek setting (Sunday or Monday)
+  const daysStrip = React.useMemo(() => {
+    const weekAnchor = startOfWeek(new Date(), { weekStartsOn: settings.startOfWeek || 1 });
+    return Array.from({ length: 14 }).map((_, idx) => addDays(weekAnchor, idx));
+  }, [settings.startOfWeek]);
 
   const selectedDateStr = formatISODate(selectedDate);
   const tasksForSelectedDate = tasks.filter(
@@ -41,7 +48,7 @@ export default function AgendaScreen() {
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Title */}
       <View style={[styles.header, { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }]}>
-        <Text style={[typography.titleLarge, { color: colors.text, fontWeight: '800' }]}>Agenda</Text>
+        <Text style={[typography.titleLarge, { color: colors.text, fontWeight: '800' }]}>{t('tabAgenda')}</Text>
       </View>
 
       {/* Horizontal Date Picker Strip */}
@@ -130,35 +137,36 @@ export default function AgendaScreen() {
       />
 
       {/* Agenda Task List */}
-      <ScrollView
+      <FlatList
+        data={filteredTasks}
+        keyExtractor={(item) => item.id}
         contentContainerStyle={[styles.content, { paddingHorizontal: spacing.lg, paddingBottom: 84 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.dayHeadingRow}>
-          <Text style={[typography.titleSmall, { color: colors.text, fontWeight: '700' }]}>
-            {formatDisplayDate(selectedDateStr)}
-          </Text>
-          <View style={[styles.countBadge, { backgroundColor: colors.surfaceSecondary, borderRadius: radii.pill }]}>
-            <Text style={[typography.micro, { color: colors.textSecondary, fontWeight: '600' }]}>
-              {filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'}
+        ListHeaderComponent={
+          <View style={styles.dayHeadingRow}>
+            <Text style={[typography.titleSmall, { color: colors.text, fontWeight: '700' }]}>
+              {formatDisplayDate(selectedDateStr)}
             </Text>
+            <View style={[styles.countBadge, { backgroundColor: colors.surfaceSecondary, borderRadius: radii.pill }]}>
+              <Text style={[typography.micro, { color: colors.textSecondary, fontWeight: '600' }]}>
+                {filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'}
+              </Text>
+            </View>
           </View>
-        </View>
-
-        {filteredTasks.length > 0 ? (
-          filteredTasks.map((task) => (
-            <TaskItem
-              key={task.id}
-              task={task}
-              onPress={() => router.push(`/task/${task.id}`)}
-              onToggleComplete={() =>
-                task.isCompleted ? reopenTask(task.id) : completeTask(task.id)
-              }
-              onSnoozeQuick={() => snoozeTask(task.id, 15)}
-              onDelete={() => deleteTask(task.id)}
-            />
-          ))
-        ) : (
+        }
+        renderItem={({ item: task }) => (
+          <TaskItem
+            task={task}
+            onPress={() => router.push(`/task/${task.id}`)}
+            onToggleComplete={() =>
+              task.isCompleted ? reopenTask(task.id) : completeTask(task.id)
+            }
+            onSnoozeQuick={() => snoozeTask(task.id, 15)}
+            onStartFocus={() => openFocusModal(task)}
+            onDelete={() => deleteTask(task.id)}
+          />
+        )}
+        ListEmptyComponent={
           <EmptyState
             icon={selectedTag ? 'funnel-outline' : 'calendar-outline'}
             title={selectedTag ? `No tasks matching ${selectedTag}` : 'Nothing scheduled'}
@@ -168,8 +176,8 @@ export default function AgendaScreen() {
                 : 'No tasks due on this day.'
             }
           />
-        )}
-      </ScrollView>
+        }
+      />
     </SafeAreaView>
   );
 }

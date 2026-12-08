@@ -22,6 +22,7 @@ import {
   saveTask,
   addCompletionHistory,
   getSettings,
+  notifyDatabaseChanged,
 } from '../database';
 import { calculateNextOccurrence } from '../utils/recurrence';
 import { isTaskOverdue } from '../utils/date';
@@ -94,17 +95,16 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return fresh && !fresh.isCompleted && !fresh.isArchived ? fresh : null;
         });
 
-        // Check if there are overdue tasks with nagging enabled
+        // Check if there are overdue tasks with nagging enabled (honoring active snooze windows!)
         try {
+          const nowMs = Date.now();
           const allTasks = getAllTasks();
-          const overdueNaggingTask = allTasks.find(
-            (t) =>
-              !t.isCompleted &&
-              !t.isArchived &&
-              t.dueDate &&
-              (t.reminderIntervalMinutes > 0 || t.remindAtDue) &&
-              isTaskOverdue(t.dueDate, t.dueTime)
-          );
+          const overdueNaggingTask = allTasks.find((t) => {
+            if (t.isCompleted || t.isArchived || !t.dueDate) return false;
+            if (t.reminderIntervalMinutes <= 0 && !t.remindAtDue) return false;
+            if (t.snoozeUntil && new Date(t.snoozeUntil).getTime() > nowMs) return false;
+            return isTaskOverdue(t.dueDate, t.dueTime);
+          });
           if (overdueNaggingTask) {
             setActiveAlarmTask((prev) => prev || overdueNaggingTask);
           }
@@ -166,6 +166,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             updatedAt: new Date().toISOString(),
           };
           saveTask(updatedTask);
+          notifyDatabaseChanged();
           await scheduleRemindersForTask(updatedTask, settings);
         } else {
           const updatedTask = {
@@ -176,6 +177,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             updatedAt: new Date().toISOString(),
           };
           saveTask(updatedTask);
+          notifyDatabaseChanged();
           await cancelRemindersForTask(task.id);
         }
         setActiveAlarmTask(null);
@@ -205,13 +207,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         }
 
+        const nowIso = new Date().toISOString();
         const snoozeTime = new Date(Date.now() + minutes * 60 * 1000).toISOString();
         const updatedTask = {
           ...task,
           snoozeUntil: snoozeTime,
-          updatedAt: new Date().toISOString(),
+          snoozeCount: (task.snoozeCount ?? 0) + 1,
+          lastSnoozedAt: nowIso,
+          updatedAt: nowIso,
         };
         saveTask(updatedTask);
+        notifyDatabaseChanged();
         await scheduleRemindersForTask(updatedTask, settings);
         setActiveAlarmTask(null);
       } else if (actionIdentifier === ACTION_DISMISS) {
@@ -239,7 +245,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       receivedListener.remove();
       responseListener.remove();
     };
-  }, [refreshPermissions, activeAlarmTask]);
+  }, [refreshPermissions]);
 
   return (
     <NotificationContext.Provider

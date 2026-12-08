@@ -25,7 +25,7 @@ interface TaskItemProps {
   onStartFocus?: () => void;
 }
 
-export const TaskItem: React.FC<TaskItemProps> = ({
+export const TaskItem: React.FC<TaskItemProps> = React.memo(({
   task,
   onPress,
   onToggleComplete,
@@ -204,6 +204,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             <TouchableOpacity
               activeOpacity={0.6}
               onPress={onToggleComplete}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: task.isCompleted }}
+              accessibilityLabel={task.isCompleted ? `Reopen task ${task.title}` : `Complete task ${task.title}`}
               style={[
                 styles.checkbox,
                 {
@@ -370,6 +373,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             {dueStatus.isOverdue && !task.isCompleted && onSnoozeQuick && (
               <TouchableOpacity
                 onPress={onSnoozeQuick}
+                accessibilityRole="button"
+                accessibilityLabel={`Snooze ${task.title}`}
                 style={[
                   styles.quickSnoozeBtn,
                   { backgroundColor: colors.surfaceSecondary, borderRadius: radii.pill },
@@ -383,6 +388,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             {!task.isCompleted && onStartFocus && (
               <TouchableOpacity
                 onPress={onStartFocus}
+                accessibilityRole="button"
+                accessibilityLabel={`Start focus timer for ${task.title}`}
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 style={[
                   styles.quickSnoozeBtn,
@@ -397,7 +404,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({
       </Animated.View>
     </View>
   );
-};
+});
+
+TaskItem.displayName = 'TaskItem';
 
 const styles = StyleSheet.create({
   outerWrapper: {

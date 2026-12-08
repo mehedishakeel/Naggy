@@ -3,6 +3,7 @@ import {
   Modal,
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
   Animated,
@@ -40,6 +41,7 @@ const VoiceDictationContent: React.FC<VoiceDictationContentProps> = ({
   const { colors, typography, radii, spacing, cardStyle, isDark } = useTheme();
   const [transcript, setTranscript] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [isNativeSpeechAvailable, setIsNativeSpeechAvailable] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
 
   // Animation values for microphone wave pulses
@@ -47,6 +49,7 @@ const VoiceDictationContent: React.FC<VoiceDictationContentProps> = ({
   const [pulseAnim2] = useState(() => new Animated.Value(1));
   const [waveAnim] = useState(() => new Animated.Value(0.4));
   const recognitionRef = useRef<any>(null);
+  const inputRef = useRef<TextInput>(null);
 
   const parsed = parseNaturalLanguageTask(transcript);
 
@@ -128,6 +131,7 @@ const VoiceDictationContent: React.FC<VoiceDictationContentProps> = ({
           };
 
           recognitionRef.current = recognition;
+          setIsNativeSpeechAvailable(true);
           recognition.start();
           return;
         } catch (e: any) {
@@ -136,8 +140,12 @@ const VoiceDictationContent: React.FC<VoiceDictationContentProps> = ({
       }
     }
 
-    // Default simulation/live listening state for environments without Web Speech
-    setIsListening(true);
+    // Native Android/iOS fallback: focus editable transcript box so user can tap system keyboard mic dictation
+    setIsNativeSpeechAvailable(false);
+    setIsListening(false);
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 150);
   };
 
   const stopListening = () => {
@@ -289,14 +297,19 @@ const VoiceDictationContent: React.FC<VoiceDictationContentProps> = ({
                 fontWeight: '700',
                 textTransform: 'uppercase',
                 letterSpacing: 0.8,
+                textAlign: 'center',
               },
             ]}
           >
-            {isListening ? 'Listening... Speak now' : 'Tapped to pause. Tap mic to speak'}
+            {isListening
+              ? 'Listening... Speak now'
+              : isNativeSpeechAvailable
+              ? 'Paused. Tap mic to speak again'
+              : 'Tap below & use your keyboard mic to dictate'}
           </Text>
         </View>
 
-        {/* Realtime Transcript Card */}
+        {/* Editable / Realtime Transcript Card */}
         <View
           style={[
             styles.transcriptCard,
@@ -307,18 +320,23 @@ const VoiceDictationContent: React.FC<VoiceDictationContentProps> = ({
             },
           ]}
         >
-          <Text
+          <TextInput
+            ref={inputRef}
+            value={transcript}
+            onChangeText={setTranscript}
+            placeholder={'Say or type: "Nag me to finish presentation Friday at 4pm"'}
+            placeholderTextColor={colors.textMuted}
+            multiline
+            accessibilityLabel="Voice dictation transcript input"
             style={[
               typography.bodyMedium,
               {
-                color: transcript ? colors.text : colors.textMuted,
-                fontStyle: transcript ? 'normal' : 'italic',
-                minHeight: 44,
+                color: colors.text,
+                minHeight: 54,
+                textAlignVertical: 'top',
               },
             ]}
-          >
-            {transcript || 'Say something like: "Nag me to finish presentation Friday at 4pm"'}
-          </Text>
+          />
 
           {speechError && (
             <Text style={[typography.micro, { color: colors.urgent, marginTop: 6 }]}>

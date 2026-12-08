@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useTasks } from '../../context/TaskContext';
+import { useTranslation } from '../../hooks/useTranslation';
 
 const LIST_COLORS = [
   '#FF5A45', // coral
@@ -31,6 +32,7 @@ export default function InboxListsScreen() {
   const insets = useSafeAreaInsets();
   const { colors, typography, spacing, radii, cardStyle } = useTheme();
   const { lists, tasks, createList } = useTasks();
+  const { t } = useTranslation();
 
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [newListName, setNewListName] = useState('');
@@ -51,9 +53,11 @@ export default function InboxListsScreen() {
   return (
     <SafeAreaView edges={['top']} style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }]}>
-        <Text style={[typography.titleLarge, { color: colors.text, fontWeight: '800' }]}>Lists & Inbox</Text>
+        <Text style={[typography.titleLarge, { color: colors.text, fontWeight: '800' }]}>{t('lists')}</Text>
         <TouchableOpacity
           onPress={() => setIsModalVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Create new custom list"
           activeOpacity={0.8}
           style={[
             styles.addBtn,
